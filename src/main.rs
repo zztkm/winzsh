@@ -1,0 +1,139 @@
+mod complete;
+mod console;
+mod exec;
+mod state;
+mod syntax;
+
+use std::{
+    env,
+    ffi::OsString,
+    fs::File,
+    io::{self, BufRead, BufReader},
+    path::Path,
+};
+
+use state::Shell;
+
+enum Mode {
+    Command(String),
+    Script(OsString),
+    Stdin { rc: bool },
+    Help,
+}
+
+fn mode() -> Result<Mode, &'static str> {
+    let mut args = env::args_os().skip(1);
+    let mut rc = true;
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--no-rc") => rc = false,
+            Some("-h" | "--help") => return Ok(Mode::Help),
+            Some("-c") => {
+                let command = args
+                    .next()
+                    .and_then(|s| s.into_string().ok())
+                    .ok_or("expected a Unicode command after -c")?;
+                if args.next().is_some() {
+                    return Err("unexpected argument after -c command");
+                }
+                return Ok(Mode::Command(command));
+            }
+            Some("--") => {
+                let script = args.next().ok_or("expected a script after --")?;
+                if args.next().is_some() {
+                    return Err("script arguments are not supported");
+                }
+                return Ok(Mode::Script(script));
+            }
+            Some(s) if s.starts_with('-') => return Err("unknown option (see --help)"),
+            _ => {
+                if args.next().is_some() {
+                    return Err("script arguments are not supported");
+                }
+                return Ok(Mode::Script(arg));
+            }
+        }
+    }
+    Ok(Mode::Stdin { rc })
+}
+
+fn run_reader(shell: &mut Shell, reader: impl BufRead) -> io::Result<()> {
+    for (index, line) in reader.lines().enumerate() {
+        let line = line?;
+        shell.run_line(if index == 0 {
+            line.trim_start_matches('\u{feff}')
+        } else {
+            &line
+        });
+        if shell.exit.is_some() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn run_file(shell: &mut Shell, path: &Path) -> io::Result<()> {
+    run_reader(shell, BufReader::new(File::open(path)?))
+}
+
+fn load_rc(shell: &mut Shell) {
+    let home = shell.get("USERPROFILE");
+    if !home.is_empty() {
+        let path = Path::new(home).join(".winzshrc");
+        if let Err(e) = run_file(shell, &path) {
+            if e.kind() != io::ErrorKind::NotFound {
+                eprintln!("winzsh: {}: {e}", path.display());
+            }
+        }
+    }
+}
+
+fn interactive(shell: &mut Shell, rc: bool) -> io::Result<()> {
+    let mut editor = console::Editor::new()?;
+    if rc {
+        load_rc(shell);
+    }
+    while shell.exit.is_none() {
+        let prompt = match shell.env.get("PROMPT") {
+            Some(defined) => defined.clone(),
+            None => format!("{}> ", shell.cwd.display()),
+        };
+        match editor.read(&prompt, shell)? {
+            console::Read::Line(line) => shell.run_line(&line),
+            console::Read::Interrupted => shell.status = 130,
+            console::Read::Eof => break,
+        }
+    }
+    Ok(())
+}
+
+fn run() -> Result<i32, (i32, String)> {
+    let mode = mode().map_err(|e| (2, e.into()))?;
+    if matches!(mode, Mode::Help) {
+        println!(
+            "Usage: winzsh [--no-rc] [-c COMMAND | SCRIPT]\nCommands are read from stdin if no command or script is given."
+        );
+        return Ok(0);
+    }
+    let mut shell = Shell::new().map_err(|e| (1, e.to_string()))?;
+    match mode {
+        Mode::Help => unreachable!(),
+        Mode::Command(command) => run_reader(&mut shell, command.as_bytes()),
+        Mode::Script(script) => run_file(&mut shell, Path::new(&script)),
+        Mode::Stdin { rc } if console::is_attached() => interactive(&mut shell, rc),
+        Mode::Stdin { .. } => run_reader(&mut shell, io::stdin().lock()),
+    }
+    .map_err(|e| (1, e.to_string()))?;
+    Ok(shell.exit.unwrap_or(shell.status))
+}
+
+fn main() {
+    let status = match run() {
+        Ok(status) => status,
+        Err((status, error)) => {
+            eprintln!("winzsh: {error}");
+            status
+        }
+    };
+    std::process::exit(status);
+}

@@ -1,0 +1,253 @@
+use std::{collections::BTreeMap, fs, path::Path};
+
+use crate::{
+    exec::BUILTINS,
+    state::{Shell, script_ext},
+    syntax::{alias_words, explicit_path},
+};
+
+struct Target {
+    start: usize,
+    end: usize,
+    command: bool,
+    prefix: String,
+}
+
+fn target(line: &str, cursor: usize, shell: &Shell) -> Option<Target> {
+    let left = &line[..cursor];
+    let mut start = cursor;
+    let mut word = false;
+    let mut quote = None;
+    let mut command = true;
+    let mut redirect = false;
+    for (i, ch) in left.char_indices() {
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        if ch.is_whitespace() || matches!(ch, ';' | '|' | '&' | '<' | '>') {
+            if word {
+                if redirect {
+                    redirect = false;
+                } else {
+                    command = false;
+                }
+            }
+            word = false;
+            match ch {
+                ';' | '|' | '&' => {
+                    command = true;
+                    redirect = false;
+                }
+                '<' | '>' => redirect = true,
+                _ => {}
+            }
+            continue;
+        }
+        if !word {
+            if ch == '#' {
+                return None;
+            }
+            start = i;
+            word = true;
+        }
+        if matches!(ch, '\'' | '"') {
+            quote = Some(ch);
+        }
+    }
+    if !word {
+        start = cursor;
+    }
+    let mut raw = left[start..].to_owned();
+    if let Some(q) = quote {
+        raw.push(q);
+    }
+    let prefix = if raw.is_empty() {
+        String::new()
+    } else {
+        let words = alias_words(&raw).ok()?;
+        words.first()?.expand(|name| shell.get(name).into())
+    };
+    let mut end = line.len();
+    for (i, ch) in line[cursor..].char_indices() {
+        match (quote, ch) {
+            (Some(q), ch) if ch == q => quote = None,
+            (None, '\'' | '"') => quote = Some(ch),
+            (None, ch) if ch.is_whitespace() || matches!(ch, ';' | '|' | '&' | '<' | '>') => {
+                end = cursor + i;
+                break;
+            }
+            _ => {}
+        }
+    }
+    Some(Target {
+        start,
+        end,
+        command: command && !redirect,
+        prefix,
+    })
+}
+
+fn quote_word(word: &str) -> String {
+    // Adjacent quoted pieces form one word; a double-quoted apostrophe is literal.
+    if word.chars().any(|ch| {
+        ch.is_whitespace() || matches!(ch, '$' | '#' | '\'' | '"' | '<' | '>' | '|' | '&' | ';')
+    }) {
+        format!("'{}'", word.replace('\'', "'\"'\"'"))
+    } else {
+        word.into()
+    }
+}
+
+fn add(candidates: &mut BTreeMap<String, (String, bool)>, name: String, directory: bool) {
+    if !name.chars().any(char::is_control) {
+        candidates
+            .entry(name.to_uppercase())
+            .or_insert((name, directory));
+    }
+}
+
+fn starts_with(name: &str, prefix: &str) -> bool {
+    name.to_uppercase().starts_with(prefix)
+}
+
+fn native_ext(shell: &Shell, name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            !script_ext(ext)
+                && (ext.eq_ignore_ascii_case("exe")
+                    || ext.eq_ignore_ascii_case("com")
+                    || shell.extensions().any(|e| e[1..].eq_ignore_ascii_case(ext)))
+        })
+}
+
+pub struct Completion {
+    variants: Vec<(String, usize)>,
+    next: usize,
+}
+
+impl Completion {
+    pub fn new(line: &str, cursor: usize, shell: &Shell) -> Option<Self> {
+        let target = target(line, cursor, shell)?;
+        let prefix = &target.prefix;
+        let mut candidates = BTreeMap::new();
+        let bare_command = target.command && !explicit_path(prefix);
+        if bare_command {
+            let folded = prefix.to_uppercase();
+            for name in BUILTINS
+                .iter()
+                .copied()
+                .chain(shell.aliases.keys().map(String::as_str))
+            {
+                if starts_with(name, &folded) {
+                    add(&mut candidates, name.into(), false);
+                }
+            }
+            for dir in shell.path_dirs() {
+                let Ok(entries) = fs::read_dir(dir) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    let Ok(name) = entry.file_name().into_string() else {
+                        continue;
+                    };
+                    if !native_ext(shell, &name) || !entry.path().is_file() {
+                        continue;
+                    }
+                    let (stem, ext) = name.rsplit_once('.').unwrap();
+                    let suggestion = if Path::new(stem).extension().is_none()
+                        && starts_with(stem, &folded)
+                        && shell.extensions().any(|e| e[1..].eq_ignore_ascii_case(ext))
+                    {
+                        stem
+                    } else {
+                        &name
+                    };
+                    if starts_with(suggestion, &folded) {
+                        add(&mut candidates, suggestion.into(), false);
+                    }
+                }
+            }
+        }
+        let split = prefix.rfind(['\\', '/', ':']).map_or(0, |i| i + 1);
+        let (dir, partial) = prefix.split_at(split);
+        let folded = partial.to_uppercase();
+        let sep = if dir.ends_with('/') { '/' } else { '\\' };
+        if let Ok(entries) = fs::read_dir(shell.path(dir)) {
+            for entry in entries.flatten() {
+                let Ok(name) = entry.file_name().into_string() else {
+                    continue;
+                };
+                if !starts_with(&name, &folded) {
+                    continue;
+                }
+                let is_dir = entry.path().is_dir();
+                if !is_dir && target.command && (bare_command || !native_ext(shell, &name)) {
+                    continue;
+                }
+                let dir = if bare_command { ".\\" } else { dir };
+                let candidate = if is_dir {
+                    format!("{dir}{name}{sep}")
+                } else {
+                    format!("{dir}{name}")
+                };
+                add(&mut candidates, candidate, is_dir);
+            }
+        }
+        let suffix = &line[target.end..];
+        let variants: Vec<_> = candidates
+            .into_values()
+            .map(|(name, is_dir)| {
+                let mut new = format!("{}{}", &line[..target.start], quote_word(&name));
+                if !is_dir && (suffix.is_empty() || suffix.starts_with(['|', '&', ';', '<', '>'])) {
+                    new.push(' ');
+                }
+                let cursor = new.len();
+                new.push_str(suffix);
+                (new, cursor)
+            })
+            .collect();
+        if variants.is_empty() {
+            None
+        } else {
+            Some(Self { variants, next: 0 })
+        }
+    }
+
+    pub fn advance(&mut self, line: &mut String, cursor: &mut usize) -> bool {
+        let (value, pos) = &self.variants[self.next];
+        line.clone_from(value);
+        *cursor = *pos;
+        self.next = (self.next + 1) % self.variants.len();
+        self.variants.len() > 1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escapes_completion_as_one_literal_word() {
+        let value = r#".\日本 語\a'$NAME&b\"#;
+        let quoted = quote_word(value);
+        assert_eq!(alias_words(&quoted).unwrap()[0].expand(|_| panic!()), value);
+    }
+
+    #[test]
+    fn detects_path_and_command_positions() {
+        let shell = Shell::new().unwrap();
+        let t = target("echo x | wh", 11, &shell).unwrap();
+        assert!(t.command);
+        assert_eq!(t.prefix, "wh");
+        let t = target(r#"echo 'C:\Program Files\foo' tail"#, 16, &shell).unwrap();
+        assert!(!t.command);
+        assert_eq!(t.prefix, "C:\\Program");
+        assert_eq!(t.end, 27);
+        assert!(!target("echo > out", 10, &shell).unwrap().command);
+    }
+}

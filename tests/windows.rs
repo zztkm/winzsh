@@ -1,0 +1,197 @@
+#![cfg(windows)]
+
+use std::{
+    env, fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+    sync::{
+        OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+struct Temp(PathBuf);
+impl Temp {
+    fn new() -> Self {
+        static ID: AtomicU64 = AtomicU64::new(0);
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = env::temp_dir().join(format!(
+            "winzsh-test-{}-{timestamp}-{}",
+            std::process::id(),
+            ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn probe() -> &'static [u8] {
+    static PROBE: OnceLock<Vec<u8>> = OnceLock::new();
+    PROBE.get_or_init(|| {
+        let dir = Temp::new();
+        let out = dir.0.join("probe.exe");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/probe.rs");
+        let compiler = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let output = Command::new(compiler)
+            .arg(source)
+            .arg("-o")
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        fs::read(out).unwrap()
+    })
+}
+
+struct Fixture(Temp);
+impl Fixture {
+    fn new() -> Self {
+        let dir = Temp::new();
+        fs::create_dir(dir.0.join("bin")).unwrap();
+        fs::create_dir(dir.0.join("空白 日本語")).unwrap();
+        fs::write(dir.0.join("bin/probe.exe"), probe()).unwrap();
+        fs::write(dir.0.join("local.exe"), probe()).unwrap();
+        Self(dir)
+    }
+
+    fn root(&self) -> &Path {
+        &self.0.0
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_winzsh"));
+        command
+            .current_dir(self.root())
+            .env("USERPROFILE", self.root())
+            .env(
+                "PATH",
+                env::join_paths([self.root().join("bin"), PathBuf::from("."), PathBuf::new()])
+                    .unwrap(),
+            )
+            .env("PATHEXT", ".BAT;.EXE");
+        command
+    }
+
+    fn run(&self, script: &str) -> Output {
+        self.command().args(["-c", script]).output().unwrap()
+    }
+}
+
+fn text(output: &[u8]) -> &str {
+    std::str::from_utf8(output).unwrap()
+}
+
+#[test]
+fn quotes_and_native_windows_arguments() {
+    let f = Fixture::new();
+    let output = f.run(
+        r#"cd "空白 日本語\" && probe argv "日本 語\" "" 'C:\Program Files\' '\\server\share'"#,
+    );
+    assert!(output.status.success(), "{output:?}");
+    let mut lines = text(&output.stdout).lines();
+    assert_eq!(
+        Path::new(lines.next().unwrap()),
+        f.root().join("空白 日本語")
+    );
+    assert_eq!(
+        lines.collect::<Vec<_>>(),
+        [
+            r"[日本 語\]",
+            "[]",
+            r"[C:\Program Files\]",
+            r"[\\server\share]"
+        ]
+    );
+}
+
+#[test]
+fn only_explicit_paths_or_path_entries_and_no_scripts() {
+    let f = Fixture::new();
+    fs::write(f.root().join("bin/fake.bat"), "@echo should-not-run").unwrap();
+    let output = f.run(r#"local 2> missing.txt || .\local.exe exit 0 && which probe; fake.bat 2>> missing.txt || echo rejected"#);
+    assert!(output.status.success(), "{output:?}");
+    let out: Vec<_> = text(&output.stdout).lines().collect();
+    assert_eq!(Path::new(out[0]), f.root().join("bin/probe.EXE"));
+    assert_eq!(&out[1..], ["rejected"]);
+    let err = fs::read_to_string(f.root().join("missing.txt")).unwrap();
+    assert!(err.contains("local: command not found"));
+    assert!(err.contains("fake.bat: command not found"));
+    assert!(output.stderr.is_empty());
+    assert_eq!(f.run("probe exit 513").status.code(), Some(513));
+}
+
+#[test]
+fn pathext_search_uses_configured_order() {
+    let f = Fixture::new();
+    fs::write(f.root().join("bin/probe.COM"), probe()).unwrap();
+    let output = f.run("export 'PATHEXT=.COM;.EXE'; which probe; probe exit 17");
+    assert_eq!(output.status.code(), Some(17));
+    assert_eq!(
+        Path::new(text(&output.stdout).trim_end()),
+        f.root().join("bin/probe.COM")
+    );
+}
+
+#[test]
+fn pipes_are_concurrent_and_binary_and_redirects_compose() {
+    let f = Fixture::new();
+    let output = f.run("probe emit | probe copy | probe copy > bytes && probe copy < bytes >> twice && probe copy < bytes >> twice");
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty());
+    let expected: Vec<u8> = (0..=255).cycle().take(256 * 1024).collect();
+    assert_eq!(fs::read(f.root().join("bytes")).unwrap(), expected);
+    assert_eq!(
+        fs::read(f.root().join("twice")).unwrap(),
+        expected.repeat(2)
+    );
+    let output = f.run("echo builtin | probe copy && probe exit 7 || echo recovered");
+    assert_eq!(text(&output.stdout), "builtin\nrecovered\n");
+}
+
+#[test]
+fn state_does_not_leak_from_a_pipeline() {
+    let f = Fixture::new();
+    let output = f.run(r#"export MARK="日本 語"; alias hello='echo "${MARK}"'; hello; cd bin | probe copy; export MARK=changed | probe copy; probe env MARK; pwd"#);
+    assert!(output.status.success(), "{output:?}");
+    let mut lines = text(&output.stdout).lines();
+    assert_eq!(lines.next(), Some("日本 語"));
+    assert_eq!(lines.next(), Some("日本 語"));
+    assert_eq!(Path::new(lines.next().unwrap()), f.root());
+}
+
+#[test]
+fn scripts_and_redirected_input_do_not_load_rc_or_print_a_prompt() {
+    let f = Fixture::new();
+    fs::write(f.root().join(".winzshrc"), "echo wrong; exit 99\n").unwrap();
+    let script = f.root().join("sample.wz");
+    fs::write(&script, "\u{feff}echo script\r\nexit 7\r\necho not-run").unwrap();
+    let output = f.command().arg(&script).output().unwrap();
+    assert_eq!(output.status.code(), Some(7));
+    assert_eq!(text(&output.stdout), "script\n");
+    assert_eq!(text(&f.run("echo command").stdout), "command\n");
+    let mut child = f
+        .command()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"echo stdin\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(text(&output.stdout), "stdin\n");
+}

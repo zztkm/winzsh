@@ -1,0 +1,71 @@
+# winzsh
+
+Windows のパスとネイティブコマンドをそのまま扱える、Windows 11 x64 向けの対話シェルです。Windows Terminal での利用を想定しています。実行時に外部クレート、WSL、MSYS は不要です。
+
+## ビルドと起動
+
+Rust 1.87 以降と Windows の Rust ビルド環境が必要です。Windows x64 上で:
+
+```text
+cargo build --release
+target\release\winzsh.exe
+```
+
+配布には `winzsh.exe` を使います。Windows Terminal から普段使いする場合は、プロファイルのコマンドラインに exe の絶対パスを指定してください。
+
+- `winzsh` — 標準入力・標準出力の両方がコンソールなら対話モード。それ以外は標準入力からコマンドを読む。
+- `winzsh --no-rc` — 起動設定を読まずに起動。
+- `winzsh -c "pwd"` — 渡されたコマンドを実行。
+- `winzsh .\example.wz` — UTF-8 のスクリプトを実行。拡張子は自由です。
+
+`-c`、スクリプト、リダイレクトされた標準入出力での起動では、起動設定もプロンプトも使いません。標準入力をコマンドの読み取りに使う場合、子コマンドへの入力は `<` またはパイプで別途指定してください。
+
+## 構文
+
+以下は **winzsh のプロンプト内**で入力する例です。
+
+```sh
+cd "C:\Program Files\"
+cd "\\server\share"
+cd D:\work
+.\tool.exe "日本語の引数\"
+export LABEL="空白 を含む値"
+echo "$LABEL ${USERPROFILE}"
+producer.exe | consumer.exe > "result.bin"
+consumer.exe < "result.bin" >> log.txt 2> errors.txt
+tool.exe && echo success || echo failed
+pwd; ls
+```
+
+- バックスラッシュはエスケープ文字ではありません。単一引用符の中は変数も展開せず、二重引用符の中では `$NAME` と `${NAME}` を展開します。変数の値は空白で分割せず、構文として再解釈しません。引用符を文字として渡すには、もう一方の引用符で囲みます。
+- パイプは外部コマンドの出力をバイト列のまま渡します。パイプラインの終了コードは最後のコマンドのものです。パイプライン内の `cd`、`export` などは後続の行に状態を残しません。
+- リダイレクトは `<`、`>`、`>>`、`2>`、`2>>` に対応します。通常のスクリプトは行単位で実行し、語の開始位置にある `#` から先はコメントです。
+- コマンド名は `PATH` と `PATHEXT` で検索します。カレントディレクトリを暗黙に検索しません。そこで実行するファイルは `.\tool.exe` のように指定します。`PATH` の空要素とカレントディレクトリを指す相対要素は検索しません。
+- `.cmd` / `.bat` / `.ps1` は直接起動しません。`cmd.exe /D /C .\build.cmd` や `powershell.exe -File .\build.ps1` のようにインタープリターを指定します。
+
+組み込み: `cd [DIR]`、`pwd`、`ls [PATH...]`、`which COMMAND...`、`echo [ARG...]`、`alias [NAME=VALUE...]`、`export [NAME=VALUE...]`、`exit [STATUS]`。
+
+## 対話操作と設定
+
+| キー | 操作 |
+| --- | --- |
+| ← / → / Home / End | カーソル移動 |
+| ↑ / ↓ | セッション内の履歴を移動 |
+| Tab | コマンド名またはパスの補完。候補が複数あれば Tab を繰り返して切り替え |
+| Ctrl+C | 編集中の行を取り消し。外部コマンドの実行中はコンソールの Ctrl+C イベントに任せ、終了後にプロンプトへ戻る |
+| 空行で Ctrl+D または Ctrl+Z | シェルを終了 |
+
+対話起動時にだけ `%USERPROFILE%\.winzshrc` を読み込みます。作業ディレクトリの設定は自動では読み込みません。設定ファイルは通常のコマンドと同じ構文を使います。
+
+```sh
+# %USERPROFILE%\.winzshrc
+export EDITOR=notepad.exe
+alias ll='ls'
+export PROMPT="winzsh> "
+```
+
+`PROMPT` 未設定時は作業ディレクトリを表示します。動的プロンプト、シェルスクリプトの完全互換、ワイルドカード展開、ジョブ制御、Lua 拡張は v0.1 の対象外です。
+
+## 検証
+
+`cargo test` で構文・補完と、Windows ネイティブの引数渡し・バイナリパイプ・リダイレクト・非対話起動の統合テストを実行できます。対話モードでは Windows Terminal 上で矢印キー、Tab、編集中および外部コマンド実行中の Ctrl+C を確認できます。

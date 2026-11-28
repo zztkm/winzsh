@@ -1,0 +1,6 @@
+[package]
+name = "winzsh"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+description = "A small native Windows shell with zsh-like interactive editing"
