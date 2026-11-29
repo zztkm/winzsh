@@ -94,11 +94,7 @@ fn interactive(shell: &mut Shell, rc: bool) -> io::Result<()> {
         load_rc(shell);
     }
     while shell.exit.is_none() {
-        let prompt = match shell.env.get("PROMPT") {
-            Some(defined) => defined.clone(),
-            None => shell.default_prompt(),
-        };
-        match editor.read(&prompt, shell)? {
+        match editor.read(shell)? {
             console::Read::Line(line) => shell.run_line(&line),
             console::Read::Interrupted => shell.status = 130,
             console::Read::Eof => break,

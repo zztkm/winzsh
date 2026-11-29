@@ -10,6 +10,9 @@ const PROCESSED_INPUT: u32 = 0x0001;
 const LINE_INPUT: u32 = 0x0002;
 const ECHO_INPUT: u32 = 0x0004;
 const WINDOW_INPUT: u32 = 0x0008;
+const PROCESSED_OUTPUT: u32 = 0x0001;
+const VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
+const SGR_RESET: &str = "\x1b[0m";
 const KEY_EVENT: u16 = 1;
 const WINDOW_BUFFER_SIZE_EVENT: u16 = 4;
 const ALT_PRESSED: u32 = 0x0003;
@@ -79,6 +82,13 @@ unsafe extern "system" {
     fn FillConsoleOutputCharacterW(
         handle: Handle,
         unit: u16,
+        count: u32,
+        origin: Coord,
+        written: *mut u32,
+    ) -> Bool;
+    fn FillConsoleOutputAttribute(
+        handle: Handle,
+        attribute: u16,
         count: u32,
         origin: Coord,
         written: *mut u32,
@@ -185,6 +195,22 @@ impl Screen {
         Ok(())
     }
 
+    fn write_prompt(&self, prompt: &Prompt, visible: &str) -> io::Result<()> {
+        let Some(styled) = prompt.styled(visible) else {
+            return self.write(visible);
+        };
+        let Ok(_vt) = ModeGuard::change(self.0, |mode| {
+            mode | PROCESSED_OUTPUT | VIRTUAL_TERMINAL_PROCESSING
+        }) else {
+            return self.write(visible);
+        };
+        let written = self.write(&styled);
+        // Reset before drawing editable text, even if the prompt was clipped
+        // before its own reset or writing it failed partway through.
+        let reset = self.write(SGR_RESET);
+        written.and(reset)
+    }
+
     fn position(&self, pos: Coord) -> io::Result<()> {
         unsafe { ok(SetConsoleCursorPosition(self.0, pos)) }
     }
@@ -201,6 +227,14 @@ impl Screen {
             ok(FillConsoleOutputCharacterW(
                 self.0,
                 b' ' as u16,
+                count,
+                origin,
+                &mut written,
+            ))?;
+            // Clearing characters alone leaves the previous prompt's background.
+            ok(FillConsoleOutputAttribute(
+                self.0,
+                info.attributes,
                 count,
                 origin,
                 &mut written,
@@ -272,9 +306,9 @@ impl Editor {
         }
     }
 
-    fn redraw(&self, prompt: &str, line: &str, cursor: usize) -> io::Result<()> {
+    fn redraw(&self, prompt: &Prompt, line: &str, cursor: usize) -> io::Result<()> {
         let width = self.screen.clear_row()?;
-        let (prompt, used) = fit_prompt(prompt, width);
+        let (visible, used) = fit_prompt(&prompt.text, width);
         let room = width - used;
         let mut start = 0;
         let mut before: usize = line[..cursor].chars().map(columns).sum();
@@ -283,7 +317,7 @@ impl Editor {
             before -= columns(ch);
             start += ch.len_utf8();
         }
-        self.screen.write(prompt)?;
+        self.screen.write_prompt(prompt, visible)?;
         if start != 0 && room > 0 {
             self.screen.write("<")?;
         }
@@ -295,22 +329,22 @@ impl Editor {
         self.screen.position(position)
     }
 
-    fn finish(&self, prompt: &str, line: &str, suffix: &str) -> io::Result<()> {
+    fn finish(&self, prompt: &Prompt, line: &str, suffix: &str) -> io::Result<()> {
         self.screen.clear_row()?;
-        self.screen.write(prompt)?;
+        self.screen.write_prompt(prompt, &prompt.text)?;
         self.screen.write(line)?;
         self.screen.write(suffix)?;
         self.screen.write("\r\n")
     }
 
-    pub fn read(&mut self, prompt: &str, shell: &Shell) -> io::Result<Read> {
+    pub fn read(&mut self, shell: &Shell) -> io::Result<Read> {
         let _editing = ModeGuard::change(self.input, |mode| {
             (mode | WINDOW_INPUT) & !(PROCESSED_INPUT | LINE_INPUT | ECHO_INPUT)
         })?;
-        let prompt: String = prompt
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .collect();
+        let prompt = match shell.env.get("PROMPT") {
+            Some(text) => Prompt::parse(text, true),
+            None => Prompt::parse(&shell.default_prompt(), false),
+        };
         let info = self.screen.info()?;
         if info.cursor.x > info.window.left {
             self.screen.write("\r\n")?;
@@ -443,6 +477,60 @@ impl Drop for Editor {
     }
 }
 
+#[derive(Default)]
+struct Prompt {
+    text: String,
+    // Store SGR parameters at byte offsets in the control-free text.
+    styles: Vec<(usize, String)>,
+}
+
+impl Prompt {
+    fn parse(mut input: &str, allow_sgr: bool) -> Self {
+        let mut prompt = Self::default();
+        while let Some(ch) = input.chars().next() {
+            if allow_sgr && let Some((params, rest)) = sgr(input) {
+                prompt.styles.push((prompt.text.len(), params.into()));
+                input = rest;
+                continue;
+            }
+            prompt.text.push(if ch.is_control() { ' ' } else { ch });
+            input = &input[ch.len_utf8()..];
+        }
+        prompt
+    }
+
+    fn styled(&self, visible: &str) -> Option<String> {
+        let mut styles = self
+            .styles
+            .iter()
+            .take_while(|(offset, _)| *offset < visible.len())
+            .peekable();
+        styles.peek()?;
+        let mut out = String::new();
+        let mut start = 0;
+        for (offset, params) in styles {
+            out.push_str(&visible[start..*offset]);
+            out.push_str("\x1b[");
+            out.push_str(params);
+            out.push('m');
+            start = *offset;
+        }
+        out.push_str(&visible[start..]);
+        Some(out)
+    }
+}
+
+fn sgr(input: &str) -> Option<(&str, &str)> {
+    let tail = input
+        .strip_prefix("\x1b[")
+        .or_else(|| input.strip_prefix(r"\e["))?;
+    let end = tail
+        .bytes()
+        .take_while(|b| b.is_ascii_digit() || *b == b';')
+        .count();
+    Some((&tail[..end], tail[end..].strip_prefix('m')?))
+}
+
 fn next_len(line: &str, pos: usize) -> usize {
     line[pos..].chars().next().map_or(0, char::len_utf8)
 }
@@ -476,7 +564,43 @@ fn fit(text: &str, width: usize) -> (&str, usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::fit_prompt;
+    use super::{Prompt, fit_prompt};
+
+    #[test]
+    fn prompt_accepts_literal_esc_and_backslash_e_sgr() {
+        let prompt = Prompt::parse("\x1b[38;2;1;2;3m色\\e[0m> ", true);
+        assert_eq!(prompt.text, "色> ");
+        assert_eq!(
+            prompt.styled(&prompt.text).as_deref(),
+            Some("\x1b[38;2;1;2;3m色\x1b[0m> ")
+        );
+    }
+
+    #[test]
+    fn prompt_clips_visible_text_without_counting_or_splitting_sgr() {
+        let prompt = Prompt::parse(r"\e[32m作業\e[m> ", true);
+        let (visible, used) = fit_prompt(&prompt.text, 6);
+        assert_eq!((visible, used), ("作", 2));
+        assert_eq!(prompt.styled(visible).as_deref(), Some("\x1b[32m作"));
+        let (visible, used) = fit_prompt(&prompt.text, 4);
+        assert_eq!((visible, used), ("", 0));
+        assert_eq!(prompt.styled(visible), None);
+    }
+
+    #[test]
+    fn prompt_does_not_pass_other_controls_to_the_console() {
+        let prompt = Prompt::parse("\x1b[2J\x1b]0;title\x07\n\\e[H\x1b[32", true);
+        assert_eq!(prompt.text, " [2J ]0;title  \\e[H [32");
+        assert_eq!(prompt.styled(&prompt.text), None);
+    }
+
+    #[test]
+    fn default_prompt_keeps_windows_path_components_literal() {
+        let path = r"C:\e[32m> ";
+        let prompt = Prompt::parse(path, false);
+        assert_eq!(prompt.text, path);
+        assert_eq!(prompt.styled(&prompt.text), None);
+    }
 
     #[test]
     fn prompt_can_use_more_than_half_the_row() {
