@@ -4,20 +4,28 @@ use std::path::Path;
 enum Part {
     Literal(String),
     Variable(String),
+    Home(Option<char>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Word(Vec<Part>);
 
 impl Word {
-    pub fn expand(&self, mut get: impl FnMut(&str) -> String) -> String {
-        self.0
-            .iter()
-            .map(|part| match part {
-                Part::Literal(s) => s.clone(),
-                Part::Variable(s) => get(s),
-            })
-            .collect()
+    pub fn expand(&self, home: &str, mut get: impl FnMut(&str) -> String) -> String {
+        let mut value = String::new();
+        for part in &self.0 {
+            match part {
+                Part::Literal(s) => value.push_str(s),
+                Part::Variable(s) => value.push_str(&get(s)),
+                Part::Home(separator) => {
+                    value.push_str(if home.is_empty() { "~" } else { home });
+                    if let Some(ch) = separator.filter(|_| !home.ends_with(['\\', '/'])) {
+                        value.push(ch);
+                    }
+                }
+            }
+        }
+        value
     }
 }
 
@@ -99,6 +107,10 @@ fn variable(
     Ok(())
 }
 
+fn word_boundary(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, ';' | '|' | '&' | '<' | '>')
+}
+
 fn lex(line: &str) -> SyntaxResult<Vec<Token>> {
     let mut chars = line.chars().peekable();
     let mut tokens = Vec::new();
@@ -121,6 +133,14 @@ fn lex(line: &str) -> SyntaxResult<Vec<Token>> {
             _ => {
                 let mut parts = Vec::new();
                 let mut next = Some(ch);
+                if ch == '~'
+                    && chars
+                        .peek()
+                        .is_none_or(|&c| matches!(c, '\\' | '/') || word_boundary(c))
+                {
+                    parts.push(Part::Home(chars.next_if(|&c| matches!(c, '\\' | '/'))));
+                    next = chars.next_if(|&c| !word_boundary(c));
+                }
                 let mut quote = None;
                 while let Some(ch) = next {
                     match (quote, ch) {
@@ -129,11 +149,7 @@ fn lex(line: &str) -> SyntaxResult<Vec<Token>> {
                         (None | Some('"'), '$') => variable(&mut parts, &mut chars)?,
                         _ => literal(&mut parts, ch),
                     }
-                    if quote.is_none()
-                        && chars.peek().is_some_and(|&c| {
-                            c.is_whitespace() || matches!(c, ';' | '|' | '&' | '<' | '>')
-                        })
-                    {
+                    if quote.is_none() && chars.peek().is_some_and(|&c| word_boundary(c)) {
                         break;
                     }
                     next = chars.next();
@@ -224,7 +240,7 @@ mod tests {
         let args: Vec<_> = p[0].1[0]
             .words
             .iter()
-            .map(|w| w.expand(|_| unreachable!()))
+            .map(|w| w.expand("", |_| unreachable!()))
             .collect();
         assert_eq!(
             args,
@@ -245,7 +261,7 @@ mod tests {
             .words
             .iter()
             .map(|w| {
-                w.expand(|k| {
+                w.expand("", |k| {
                     if k == "NAME" {
                         "foo | bar".into()
                     } else {
@@ -255,6 +271,34 @@ mod tests {
             })
             .collect();
         assert_eq!(args, ["tool", "foo | bar", "foo | bar", "$NAME", ""]);
+    }
+
+    #[test]
+    fn tilde_expands_only_at_an_unquoted_word_start() {
+        let words =
+            alias_words(r#"~ ~\dir ~/dir ~\"a b" "~" '~/dir' ~other a~ ""~ $TILDE"#).unwrap();
+        let home = r"C:\My Home";
+        let args: Vec<_> = words
+            .iter()
+            .map(|w| w.expand(home, |_| "~".into()))
+            .collect();
+        assert_eq!(
+            args,
+            [
+                home,
+                r"C:\My Home\dir",
+                "C:\\My Home/dir",
+                r"C:\My Home\a b",
+                "~",
+                "~/dir",
+                "~other",
+                "a~",
+                "~",
+                "~"
+            ]
+        );
+        assert_eq!(words[1].expand("", |_| unreachable!()), r"~\dir");
+        assert_eq!(words[1].expand(r"C:\", |_| unreachable!()), r"C:\dir");
     }
 
     #[test]

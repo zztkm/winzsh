@@ -67,8 +67,11 @@ fn target(line: &str, cursor: usize, shell: &Shell) -> Option<Target> {
     let prefix = if raw.is_empty() {
         String::new()
     } else {
+        if raw == "~" && !shell.home().is_empty() {
+            raw.push('\\');
+        }
         let words = alias_words(&raw).ok()?;
-        words.first()?.expand(|name| shell.get(name).into())
+        shell.expand(words.first()?)
     };
     let mut end = line.len();
     for (i, ch) in line[cursor..].char_indices() {
@@ -92,9 +95,11 @@ fn target(line: &str, cursor: usize, shell: &Shell) -> Option<Target> {
 
 fn quote_word(word: &str) -> String {
     // Adjacent quoted pieces form one word; a double-quoted apostrophe is literal.
-    if word.chars().any(|ch| {
-        ch.is_whitespace() || matches!(ch, '$' | '#' | '\'' | '"' | '<' | '>' | '|' | '&' | ';')
-    }) {
+    if word.starts_with('~')
+        || word.chars().any(|ch| {
+            ch.is_whitespace() || matches!(ch, '$' | '#' | '\'' | '"' | '<' | '>' | '|' | '&' | ';')
+        })
+    {
         format!("'{}'", word.replace('\'', "'\"'\"'"))
     } else {
         word.into()
@@ -235,7 +240,21 @@ mod tests {
     fn escapes_completion_as_one_literal_word() {
         let value = r#".\日本 語\a'$NAME&b\"#;
         let quoted = quote_word(value);
-        assert_eq!(alias_words(&quoted).unwrap()[0].expand(|_| panic!()), value);
+        assert_eq!(
+            alias_words(&quoted).unwrap()[0].expand("", |_| panic!()),
+            value
+        );
+    }
+
+    #[test]
+    fn expands_home_for_path_completion_but_keeps_quoted_tilde_literal() {
+        let mut shell = Shell::new().unwrap();
+        shell.env.insert("HOME".into(), r"C:\My Home".into());
+        let prefix = |line: &str| target(line, line.len(), &shell).unwrap().prefix;
+        assert_eq!(prefix(r"cd ~"), r"C:\My Home\");
+        assert_eq!(prefix(r"cd ~\do"), r"C:\My Home\do");
+        assert_eq!(prefix(r"cd '~\do"), r"~\do");
+        assert_eq!(quote_word(r"~\doc"), r"'~\doc'");
     }
 
     #[test]

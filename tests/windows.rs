@@ -170,6 +170,37 @@ fn state_does_not_leak_from_a_pipeline() {
 }
 
 #[test]
+fn tilde_and_default_cd_use_home_or_userprofile() {
+    let f = Fixture::new();
+    let home = f.root().join("空白 日本語");
+    let output = f
+        .command()
+        .env("HOME", &home)
+        .args([
+            "-c",
+            r"cd ~ && pwd && cd .. && cd && pwd && echo ok > ~\output.txt",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let paths: Vec<_> = text(&output.stdout).lines().map(Path::new).collect();
+    assert_eq!(paths, [home.as_path(), home.as_path()]);
+    assert_eq!(fs::read_to_string(home.join("output.txt")).unwrap(), "ok\n");
+
+    let output = f
+        .command()
+        .env_remove("HOME")
+        .args(["-c", "cd ~/bin && pwd"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        Path::new(text(&output.stdout).trim_end()),
+        f.root().join("bin")
+    );
+}
+
+#[test]
 fn scripts_and_redirected_input_do_not_load_rc_or_print_a_prompt() {
     let f = Fixture::new();
     fs::write(f.root().join(".winzshrc"), "echo wrong; exit 99\n").unwrap();

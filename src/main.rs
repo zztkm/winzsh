@@ -96,7 +96,7 @@ fn interactive(shell: &mut Shell, rc: bool) -> io::Result<()> {
     while shell.exit.is_none() {
         let prompt = match shell.env.get("PROMPT") {
             Some(defined) => defined.clone(),
-            None => format!("{}> ", shell.cwd.display()),
+            None => shell.default_prompt(),
         };
         match editor.read(&prompt, shell)? {
             console::Read::Line(line) => shell.run_line(&line),

@@ -85,10 +85,6 @@ fn output_file(path: &Path, append: bool) -> io::Result<Output> {
 }
 
 impl Shell {
-    fn expand(&self, word: &Word) -> String {
-        word.expand(|key| self.get(key).to_owned())
-    }
-
     fn arguments(&self, words: &[Word]) -> Result<Vec<String>, &'static str> {
         let mut args: Vec<_> = words.iter().map(|w| self.expand(w)).collect();
         let mut seen = BTreeSet::new();
@@ -235,9 +231,7 @@ impl Shell {
     ) -> io::Result<i32> {
         match name {
             "cd" => match args {
-                [] if !self.get("USERPROFILE").is_empty() => {
-                    self.cwd = self.directory(self.get("USERPROFILE"))?;
-                }
+                [] if !self.home().is_empty() => self.cwd = self.directory(self.home())?,
                 [path] if !path.is_empty() => self.cwd = self.directory(path)?,
                 _ => return Ok(report(err, name, "usage: cd [directory]", 2)),
             },

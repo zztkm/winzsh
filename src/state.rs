@@ -35,6 +35,32 @@ impl Shell {
         self.env.get(&key.to_uppercase()).map_or("", String::as_str)
     }
 
+    pub fn home(&self) -> &str {
+        let home = self.get("HOME");
+        if home.is_empty() {
+            self.get("USERPROFILE")
+        } else {
+            home
+        }
+    }
+
+    pub fn expand(&self, word: &Word) -> String {
+        word.expand(self.home(), |key| self.get(key).to_owned())
+    }
+
+    pub fn default_prompt(&self) -> String {
+        let home = Path::new(self.home());
+        if home.is_absolute() {
+            if let Ok(relative) = self.cwd.strip_prefix(home) {
+                if relative.as_os_str().is_empty() {
+                    return "~> ".into();
+                }
+                return format!("~\\{}> ", relative.display());
+            }
+        }
+        format!("{}> ", self.cwd.display())
+    }
+
     pub fn path(&self, path: impl AsRef<Path>) -> PathBuf {
         let path = path.as_ref();
         let mut components = path.components();
@@ -135,6 +161,23 @@ impl Shell {
             .env_clear()
             .envs(&self.env);
         command
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_prompt_abbreviates_only_the_home_directory_and_its_descendants() {
+        let mut shell = Shell::new().unwrap();
+        shell.env.insert("HOME".into(), r"C:\Users\me".into());
+        shell.cwd = PathBuf::from(r"C:\Users\me");
+        assert_eq!(shell.default_prompt(), "~> ");
+        shell.cwd.push("dev");
+        assert_eq!(shell.default_prompt(), r"~\dev> ");
+        shell.cwd = PathBuf::from(r"C:\Users\me-other");
+        assert_eq!(shell.default_prompt(), r"C:\Users\me-other> ");
     }
 }
 
