@@ -7,7 +7,10 @@ use std::{
     process::Command,
 };
 
-use crate::syntax::{Word, explicit_path};
+use crate::{
+    batch,
+    syntax::{Word, explicit_path},
+};
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -162,12 +165,15 @@ impl Shell {
     }
 
     pub fn extensions(&self) -> impl Iterator<Item = &str> {
-        let raw = self.env.get("PATHEXT").map_or(".COM;.EXE", String::as_str);
+        let raw = self
+            .env
+            .get("PATHEXT")
+            .map_or(".COM;.EXE;.BAT;.CMD", String::as_str);
         raw.split(';').filter(|e| {
             e.starts_with('.')
                 && e.len() > 1
                 && !e[1..].contains(['/', '\\', ':', '.', ' '])
-                && !script_ext(&e[1..])
+                && !requires_explicit_interpreter(&e[1..])
         })
     }
 
@@ -176,12 +182,12 @@ impl Shell {
             return None;
         }
         // Win32 may treat suffix dots and spaces as insignificant; don't
-        // allow these forms to turn a script into an apparent native file.
+        // let these forms bypass checking the actual extension.
         if name.ends_with(['.', ' ']) {
             return None;
         }
         let ext = Path::new(name).extension();
-        if ext.is_some_and(|ext| script_ext(&ext.to_string_lossy())) {
+        if ext.is_some_and(|ext| requires_explicit_interpreter(&ext.to_string_lossy())) {
             return None;
         }
         let paths: Box<dyn Iterator<Item = PathBuf>> = if explicit_path(name) {
@@ -208,15 +214,25 @@ impl Shell {
         None
     }
 
-    pub fn external(&self, path: &Path, args: &[String]) -> Command {
-        let mut command = Command::new(path);
-        command
-            .args(args)
-            .current_dir(&self.cwd)
-            .env_clear()
-            .envs(&self.env);
-        command
+    pub fn external(&self, path: &Path, args: &[String]) -> io::Result<Command> {
+        let mut command = if path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(batch::is_extension)
+        {
+            batch::command(path, args, &self.cwd)?
+        } else {
+            let mut command = Command::new(path);
+            command.args(args);
+            command
+        };
+        command.current_dir(&self.cwd).env_clear().envs(&self.env);
+        Ok(command)
     }
+}
+
+pub fn requires_explicit_interpreter(ext: &str) -> bool {
+    ext.eq_ignore_ascii_case("ps1")
 }
 
 #[cfg(test)]
@@ -259,10 +275,4 @@ mod tests {
         shell.cwd = PathBuf::from(r"\\SERVER\SHARE\HOME\Dev");
         assert_eq!(shell.prompt_directory(), r"~\Dev");
     }
-}
-
-pub fn script_ext(ext: &str) -> bool {
-    ["cmd", "bat", "ps1"]
-        .iter()
-        .any(|e| ext.eq_ignore_ascii_case(e))
 }

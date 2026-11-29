@@ -1,8 +1,9 @@
 use std::{collections::BTreeMap, fs, path::Path};
 
 use crate::{
+    batch,
     exec::BUILTINS,
-    state::{Shell, script_ext},
+    state::{Shell, requires_explicit_interpreter},
     syntax::{alias_words, explicit_path},
 };
 
@@ -118,13 +119,14 @@ fn starts_with(name: &str, prefix: &str) -> bool {
     name.to_uppercase().starts_with(prefix)
 }
 
-fn native_ext(shell: &Shell, name: &str) -> bool {
+fn command_ext(shell: &Shell, name: &str) -> bool {
     Path::new(name)
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|ext| {
-            !script_ext(ext)
-                && (ext.eq_ignore_ascii_case("exe")
+            !requires_explicit_interpreter(ext)
+                && (batch::is_extension(ext)
+                    || ext.eq_ignore_ascii_case("exe")
                     || ext.eq_ignore_ascii_case("com")
                     || shell.extensions().any(|e| e[1..].eq_ignore_ascii_case(ext)))
         })
@@ -160,11 +162,13 @@ impl Completion {
                     let Ok(name) = entry.file_name().into_string() else {
                         continue;
                     };
-                    if !native_ext(shell, &name) || !entry.path().is_file() {
+                    if !command_ext(shell, &name) || !entry.path().is_file() {
                         continue;
                     }
                     let (stem, ext) = name.rsplit_once('.').unwrap();
-                    let suggestion = if Path::new(stem).extension().is_none()
+                    let suggestion = if !stem.is_empty()
+                        && !stem.ends_with(['.', ' '])
+                        && Path::new(stem).extension().is_none()
                         && starts_with(stem, &folded)
                         && shell.extensions().any(|e| e[1..].eq_ignore_ascii_case(ext))
                     {
@@ -191,7 +195,7 @@ impl Completion {
                     continue;
                 }
                 let is_dir = entry.path().is_dir();
-                if !is_dir && target.command && (bare_command || !native_ext(shell, &name)) {
+                if !is_dir && target.command && (bare_command || !command_ext(shell, &name)) {
                     continue;
                 }
                 let dir = if bare_command { ".\\" } else { dir };
@@ -255,6 +259,51 @@ mod tests {
         assert_eq!(prefix(r"cd ~\do"), r"C:\My Home\do");
         assert_eq!(prefix(r"cd '~\do"), r"~\do");
         assert_eq!(quote_word(r"~\doc"), r"'~\doc'");
+    }
+
+    #[test]
+    fn completes_batch_commands_with_or_without_extensions() {
+        struct Temp(std::path::PathBuf);
+        impl Drop for Temp {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "winzsh-completion-{}-{timestamp}",
+            std::process::id()
+        ));
+        fs::create_dir(&path).unwrap();
+        let root = Temp(path);
+        fs::create_dir(root.0.join("bin")).unwrap();
+        for name in ["test-pi.CmD", "test-job.BAT", "test-ps.PS1"] {
+            fs::write(root.0.join("bin").join(name), "").unwrap();
+        }
+
+        let mut shell = Shell::new().unwrap();
+        shell.cwd.clone_from(&root.0);
+        shell.env.insert("PATH".into(), "bin".into());
+        shell.env.insert("PATHEXT".into(), ".CMD;.PS1".into());
+        let candidates = |line: &str, shell: &Shell| {
+            Completion::new(line, line.len(), shell)
+                .into_iter()
+                .flat_map(|completion| completion.variants.into_iter().map(|(s, _)| s))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(candidates("test-p", &shell), ["test-pi "]);
+        assert_eq!(candidates("test-pi.c", &shell), ["test-pi.CmD "]);
+        assert_eq!(candidates("test-j", &shell), ["test-job.BAT "]);
+        assert!(candidates("test-ps", &shell).is_empty());
+        assert_eq!(candidates(r".\bin\test-p", &shell), [r".\bin\test-pi.CmD "]);
+        assert_eq!(
+            candidates(r".\bin\test-j", &shell),
+            [r".\bin\test-job.BAT "]
+        );
     }
 
     #[test]

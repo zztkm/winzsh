@@ -115,17 +115,18 @@ fn quotes_and_native_windows_arguments() {
 }
 
 #[test]
-fn only_explicit_paths_or_path_entries_and_no_scripts() {
+fn only_explicit_paths_or_path_entries_and_no_powershell_scripts() {
     let f = Fixture::new();
-    fs::write(f.root().join("bin/fake.bat"), "@echo should-not-run").unwrap();
-    let output = f.run(r#"local 2> missing.txt || .\local.exe exit 0 && which probe; fake.bat 2>> missing.txt || echo rejected"#);
+    fs::write(f.root().join("bin/fake.ps1"), "Write-Output should-not-run").unwrap();
+    let output = f.run(r#"local 2> missing.txt || .\local.exe exit 0 && which probe; export 'PATHEXT=.PS1;.EXE'; fake 2>> missing.txt || echo rejected; .\bin\fake.ps1 2>> missing.txt || echo rejected"#);
     assert!(output.status.success(), "{output:?}");
     let out: Vec<_> = text(&output.stdout).lines().collect();
     assert_eq!(Path::new(out[0]), f.root().join("bin/probe.EXE"));
-    assert_eq!(&out[1..], ["rejected"]);
+    assert_eq!(&out[1..], ["rejected", "rejected"]);
     let err = fs::read_to_string(f.root().join("missing.txt")).unwrap();
     assert!(err.contains("local: command not found"));
-    assert!(err.contains("fake.bat: command not found"));
+    assert!(err.contains("fake: command not found"));
+    assert!(err.contains(r".\bin\fake.ps1: command not found"));
     assert!(output.stderr.is_empty());
     assert_eq!(f.run("probe exit 513").status.code(), Some(513));
 }
@@ -159,6 +160,163 @@ fn pathext_search_uses_configured_order() {
         Path::new(text(&output.stdout).trim_end()),
         f.root().join("bin/probe.COM")
     );
+}
+
+#[test]
+fn batch_lookup_uses_pathext_and_searches_path_before_using_later_directories() {
+    let f = Fixture::new();
+    fs::write(f.root().join("bin/probe.CMD"), "@exit /b 23\r\n").unwrap();
+    fs::write(f.root().join("bin/job.BAT"), "@exit /b 24\r\n").unwrap();
+    fs::write(f.root().join("job.CMD"), "@exit /b 25\r\n").unwrap();
+    fs::write(f.root().join("local.CMD"), "@exit /b 26\r\n").unwrap();
+    fs::write(f.root().join("bin/only.CMD"), "@exit /b 27\r\n").unwrap();
+
+    let output = f.run("export 'PATHEXT=.CMD;.EXE'; which probe; probe exit 17");
+    assert_eq!(output.status.code(), Some(23), "{output:?}");
+    assert_eq!(
+        Path::new(text(&output.stdout).trim_end()),
+        f.root().join("bin/probe.CMD")
+    );
+    assert_eq!(
+        f.run("export 'PATHEXT=.EXE;.CMD'; probe exit 17")
+            .status
+            .code(),
+        Some(17)
+    );
+    assert_eq!(f.run("job").status.code(), Some(24));
+    assert_eq!(f.run("export PATHEXT=.EXE; job").status.code(), Some(127));
+    assert_eq!(
+        f.run("export PATHEXT=.EXE; probe.cmd").status.code(),
+        Some(23)
+    );
+    assert_eq!(f.run("local.cmd").status.code(), Some(127));
+    assert_eq!(f.run(r".\local.cmd").status.code(), Some(26));
+
+    let output = f
+        .command()
+        .env_remove("PATHEXT")
+        .args(["-c", "which job && only"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(27), "{output:?}");
+    assert_eq!(
+        Path::new(text(&output.stdout).trim_end()),
+        f.root().join("bin/job.BAT")
+    );
+
+    let output = f
+        .command()
+        .env(
+            "PATH",
+            env::join_paths([f.root().join("bin"), f.root().into()]).unwrap(),
+        )
+        .args(["-c", "export 'PATHEXT=.CMD;.BAT'; job"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(24), "{output:?}");
+}
+
+#[test]
+fn batch_uses_system_cmd_and_quotes_paths_and_arguments() {
+    let f = Fixture::new();
+    let script = f.root().join("空白 日本語/args & (test)!.CmD");
+    fs::write(&script, "@probe.exe argv %*\r\n").unwrap();
+    fs::write(f.root().join("bin/cmd.exe"), probe()).unwrap();
+    fs::write(f.root().join("cmd.exe"), probe()).unwrap();
+    let output = f
+        .command()
+        .env("COMSPEC", f.root().join("cmd.exe"))
+        .args([
+            "-c",
+            &format!(
+                r#""{}" "日本 語" "" '&|<>^()!,;=' C:\plain\"#,
+                script.display()
+            ),
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let mut lines = text(&output.stdout).lines();
+    assert_eq!(Path::new(lines.next().unwrap()), f.root());
+    assert_eq!(
+        lines.collect::<Vec<_>>(),
+        ["[日本 語]", "[]", "[&|<>^()!,;=]", r"[C:\plain\]"]
+    );
+
+    fs::write(f.root().join("bin/backslash.cmd"), "@echo [%~1] [%~2]\r\n").unwrap();
+    let output = f.run(r#"backslash.cmd "C:\Program Files\" after"#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        text(&output.stdout).trim_end(),
+        r"[C:\Program Files\] [after]"
+    );
+}
+
+#[test]
+fn batch_refuses_unsafe_arguments_and_paths_before_launch() {
+    let f = Fixture::new();
+    for name in ["check.cmd", "%TEST_NAME%.cmd"] {
+        fs::write(
+            f.root().join("bin").join(name),
+            "@echo ran> launched.txt\r\n",
+        )
+        .unwrap();
+    }
+    for line in [
+        r"check.cmd '%TEST_NAME%'",
+        r#"check.cmd '" & echo wrong'"#,
+        "check.cmd 'control\tcharacter'",
+        "%TEST_NAME%.cmd",
+    ] {
+        let output = f
+            .command()
+            .env("TEST_NAME", "check")
+            .args(["-c", &format!("{line} 2> error.txt")])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(126), "{line}: {output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        assert!(
+            fs::read_to_string(f.root().join("error.txt"))
+                .unwrap()
+                .contains("cannot be passed literally to cmd.exe")
+        );
+        assert!(!f.root().join("launched.txt").exists());
+    }
+    let output = f.run(&format!("check.cmd {}", "x".repeat(9000)));
+    assert_eq!(output.status.code(), Some(126), "{output:?}");
+    assert!(text(&output.stderr).contains("cmd.exe's length limit"));
+    assert!(!f.root().join("launched.txt").exists());
+}
+
+#[test]
+fn batch_inherits_environment_and_cwd_and_composes_with_stdio() {
+    let f = Fixture::new();
+    fs::write(
+        f.root().join("bin/pass.cmd"),
+        "@echo off\r\nprobe.exe copy\r\nprobe.exe env MARK 1>&2\r\nexit /b 23\r\n",
+    )
+    .unwrap();
+
+    let output = f.run(
+        r#"export MARK="日本 語"; cd "空白 日本語"; probe emit | pass.cmd > bytes 2> error.txt"#,
+    );
+    assert_eq!(output.status.code(), Some(23), "{output:?}");
+    assert!(
+        output.stdout.is_empty() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    let dir = f.root().join("空白 日本語");
+    assert_eq!(
+        fs::read_to_string(dir.join("error.txt")).unwrap(),
+        "日本 語\n"
+    );
+    let expected: Vec<u8> = (0..=255).cycle().take(256 * 1024).collect();
+    assert_eq!(fs::read(dir.join("bytes")).unwrap(), expected);
+
+    let output = f.run(r#"cd "空白 日本語"; pass.cmd < bytes 2>> error.txt | probe copy > copied"#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(dir.join("copied")).unwrap(), expected);
 }
 
 #[test]

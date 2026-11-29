@@ -137,12 +137,7 @@ impl Shell {
         }
 
         let Some(path) = self.resolve(name) else {
-            return Running::Done(report(
-                &mut error.writer(),
-                name,
-                "command not found (scripts require an explicit interpreter)",
-                127,
-            ));
+            return Running::Done(report(&mut error.writer(), name, "command not found", 127));
         };
         // Preserve a redirected stderr for reporting CreateProcess failures as well.
         let child_stderr = match &error {
@@ -150,7 +145,7 @@ impl Shell {
             _ => Ok(Stdio::inherit()),
         };
         match child_stderr.and_then(|stderr| {
-            self.external(&path, &args[1..])
+            self.external(&path, &args[1..])?
                 .stdin(input)
                 .stdout(output.stdio())
                 .stderr(stderr)
