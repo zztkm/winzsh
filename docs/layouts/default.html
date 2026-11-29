@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{title}} | {{site_title}}</title>
+  <meta name="description" content="{{description}}">
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body id="top">
+  <a class="skip" href="#content">本文へ移動</a>
+  <header class="masthead">
+    <div class="frame masthead-inner">
+      <a class="wordmark" href="index.html" aria-label="winzsh ドキュメント トップ">
+        <img src="mark.svg" alt="" width="36" height="36">
+        winzsh <span>Docs</span>
+      </a>
+      <span class="platform">Windows 11 · x64</span>
+    </div>
+  </header>
+  <div class="frame book">
+    <nav class="chapters" aria-label="ドキュメントの目次">
+      <p class="label">ユーザーガイド</p>
+      <a href="index.html">はじめに</a>
+      <a href="commands.html">コマンドと構文</a>
+      <a href="interactive.html">対話操作と設定</a>
+      <p class="label">プロジェクト</p>
+      <a href="brand-guidelines.html">ブランドガイドライン</a>
+    </nav>
+    <main id="content" tabindex="-1">
+      <div class="eyebrow" lang="en">WINZSH MANUAL</div>
+      {{{contents}}}
+    </main>
+  </div>
+  <footer class="frame footer">
+    <span lang="en">Fast. Simple. Friendly.</span>
+    <a href="#top">ページの先頭へ ↑</a>
+  </footer>
+  <script>
+    const page = location.pathname.split('/').pop() || 'index.html';
+    for (const link of document.querySelectorAll('.chapters a')) {
+      if (link.getAttribute('href') === page) link.setAttribute('aria-current', 'page');
+    }
+  </script>
+</body>
+</html>

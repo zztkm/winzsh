@@ -1,0 +1,6 @@
+site_title = "winzsh ドキュメント"
+site_description = "Windows のパスとネイティブコマンドをそのまま使える対話シェル、winzsh の日本語マニュアル。"
+base_url = "http://localhost:8080"
+dist = "dist"
+static = "static"
+layouts = "layouts"

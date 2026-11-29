@@ -1,3 +1,8 @@
+---
+title: ブランドガイドライン
+description: winzsh のブランドパレットと、配色・コントラスト・デザイントークンの適用指針。
+---
+
 # Brand Color Guidelines
 
 - Version: 1.0
