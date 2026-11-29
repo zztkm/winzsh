@@ -131,6 +131,25 @@ fn only_explicit_paths_or_path_entries_and_no_scripts() {
 }
 
 #[test]
+fn relative_path_entry_with_different_case_does_not_search_the_current_directory() {
+    let f = Fixture::new();
+    let output = f.run("cd bin && export PATH=../BIN && probe exit 23");
+    assert_eq!(output.status.code(), Some(127), "{output:?}");
+    assert!(text(&output.stderr).contains("probe: command not found"));
+
+    let output = f.run(r"cd bin && export PATH=../BIN && .\probe.exe exit 23");
+    assert_eq!(output.status.code(), Some(23), "{output:?}");
+
+    fs::write(f.root().join("probe.exe"), probe()).unwrap();
+    let output = f.run("cd bin && export 'PATH=../BIN;..' && which probe");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        Path::new(text(&output.stdout).trim_end()),
+        f.root().join("probe.EXE")
+    );
+}
+
+#[test]
 fn pathext_search_uses_configured_order() {
     let f = Fixture::new();
     fs::write(f.root().join("bin/probe.COM"), probe()).unwrap();

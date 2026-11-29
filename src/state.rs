@@ -1,6 +1,7 @@
 use std::{
+    cell::OnceCell,
     collections::BTreeMap,
-    env, io,
+    env, fs, io,
     os::windows::ffi::OsStrExt,
     path::{Component, Path, PathBuf, Prefix},
     process::Command,
@@ -135,13 +136,26 @@ impl Shell {
     }
 
     pub fn path_dirs(&self) -> impl Iterator<Item = PathBuf> + '_ {
-        env::split_paths(self.get("PATH")).filter_map(|p| {
+        let canonical_cwd = OnceCell::new();
+        env::split_paths(self.get("PATH")).filter_map(move |p| {
             if p.as_os_str().is_empty() {
                 return None;
             }
             let dir = std::path::absolute(self.path(&p)).ok()?;
-            if p.is_relative() && dir == self.cwd {
-                return None;
+            if p.is_relative() {
+                if dir == self.cwd {
+                    return None;
+                }
+                // Compare resolved paths: a differently spelled relative entry
+                // may still point to the working directory.
+                if let Some(cwd) = canonical_cwd
+                    .get_or_init(|| fs::canonicalize(&self.cwd).ok())
+                    .as_ref()
+                {
+                    if fs::canonicalize(&dir).is_ok_and(|resolved| resolved == *cwd) {
+                        return None;
+                    }
+                }
             }
             Some(dir)
         })
