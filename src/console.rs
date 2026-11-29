@@ -13,6 +13,7 @@ const WINDOW_INPUT: u32 = 0x0008;
 const PROCESSED_OUTPUT: u32 = 0x0001;
 const VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
 const SGR_RESET: &str = "\x1b[0m";
+const SGR_FOREGROUND_RESET: &str = "\x1b[39m";
 const KEY_EVENT: u16 = 1;
 const WINDOW_BUFFER_SIZE_EVENT: u16 = 4;
 const ALT_PRESSED: u32 = 0x0003;
@@ -205,9 +206,8 @@ impl Screen {
             return self.write(visible);
         };
         let written = self.write(&styled);
-        // Reset before drawing editable text, even if the prompt was clipped
-        // before its own reset or writing it failed partway through.
-        let reset = self.write(SGR_RESET);
+        // Reset before drawing editable text, even after a partial write.
+        let reset = self.write(prompt.reset);
         written.and(reset)
     }
 
@@ -341,10 +341,7 @@ impl Editor {
         let _editing = ModeGuard::change(self.input, |mode| {
             (mode | WINDOW_INPUT) & !(PROCESSED_INPUT | LINE_INPUT | ECHO_INPUT)
         })?;
-        let prompt = match shell.env.get("PROMPT") {
-            Some(text) => Prompt::parse(text, true),
-            None => Prompt::parse(&shell.default_prompt(), false),
-        };
+        let prompt = Prompt::for_shell(shell);
         let info = self.screen.info()?;
         if info.cursor.x > info.window.left {
             self.screen.write("\r\n")?;
@@ -477,16 +474,44 @@ impl Drop for Editor {
     }
 }
 
-#[derive(Default)]
 struct Prompt {
     text: String,
     // Store SGR parameters at byte offsets in the control-free text.
     styles: Vec<(usize, String)>,
+    reset: &'static str,
 }
 
 impl Prompt {
+    fn for_shell(shell: &Shell) -> Self {
+        if let Some(text) = shell.env.get("PROMPT") {
+            Self::parse(text, true)
+        } else {
+            Self::builtin(&shell.prompt_directory(), shell.get("NO_COLOR").is_empty())
+        }
+    }
+
+    fn builtin(directory: &str, color: bool) -> Self {
+        // Soft Teal (#7FD6D2) and Amber (#F2B84B), foreground only.
+        const DIRECTORY_SGR: &str = "38;2;127;214;210";
+        const MARKER_SGR: &str = "38;2;242;184;75";
+
+        let mut prompt = Self::parse(directory, false);
+        let marker = prompt.text.len();
+        prompt.text.push_str("> ");
+        if color {
+            prompt.styles.push((0, DIRECTORY_SGR.into()));
+            prompt.styles.push((marker, MARKER_SGR.into()));
+            prompt.reset = SGR_FOREGROUND_RESET;
+        }
+        prompt
+    }
+
     fn parse(mut input: &str, allow_sgr: bool) -> Self {
-        let mut prompt = Self::default();
+        let mut prompt = Self {
+            text: String::new(),
+            styles: Vec::new(),
+            reset: SGR_RESET,
+        };
         while let Some(ch) = input.chars().next() {
             if allow_sgr && let Some((params, rest)) = sgr(input) {
                 prompt.styles.push((prompt.text.len(), params.into()));
@@ -564,7 +589,7 @@ fn fit(text: &str, width: usize) -> (&str, usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Prompt, fit_prompt};
+    use super::{Prompt, Shell, fit_prompt};
 
     #[test]
     fn prompt_accepts_literal_esc_and_backslash_e_sgr() {
@@ -595,10 +620,51 @@ mod tests {
     }
 
     #[test]
-    fn default_prompt_keeps_windows_path_components_literal() {
-        let path = r"C:\e[32m> ";
-        let prompt = Prompt::parse(path, false);
-        assert_eq!(prompt.text, path);
+    fn default_prompt_colors_the_foreground_and_keeps_the_path_literal() {
+        let directory = r"C:\作業\e[32m";
+        let prompt = Prompt::builtin(directory, true);
+        assert_eq!(prompt.text, format!("{directory}> "));
+        assert_eq!(
+            prompt.styled(&prompt.text),
+            Some(format!(
+                "\x1b[38;2;127;214;210m{directory}\x1b[38;2;242;184;75m> "
+            ))
+        );
+        assert_eq!(
+            prompt.styled(directory),
+            Some(format!("\x1b[38;2;127;214;210m{directory}"))
+        );
+        assert_eq!(prompt.reset, "\x1b[39m");
+    }
+
+    #[test]
+    fn no_color_disables_only_the_default_prompt_style() {
+        let mut shell = Shell::new().unwrap();
+        shell.env.remove("PROMPT");
+        shell.env.insert("NO_COLOR".into(), "1".into());
+
+        let prompt = Prompt::for_shell(&shell);
+        assert_eq!(prompt.text, format!("{}> ", shell.prompt_directory()));
+        assert_eq!(prompt.styled(&prompt.text), None);
+
+        shell.env.insert("NO_COLOR".into(), String::new());
+        let prompt = Prompt::for_shell(&shell);
+        assert!(prompt.styled(&prompt.text).is_some());
+
+        shell.env.insert("NO_COLOR".into(), "1".into());
+        shell.env.insert("PROMPT".into(), r"\e[32mcustom> ".into());
+        let prompt = Prompt::for_shell(&shell);
+        assert_eq!(prompt.text, "custom> ");
+        assert_eq!(
+            prompt.styled(&prompt.text).as_deref(),
+            Some("\x1b[32mcustom> ")
+        );
+        assert_eq!(prompt.reset, "\x1b[0m");
+
+        shell.env.remove("NO_COLOR");
+        shell.env.insert("PROMPT".into(), "plain> ".into());
+        let prompt = Prompt::for_shell(&shell);
+        assert_eq!(prompt.text, "plain> ");
         assert_eq!(prompt.styled(&prompt.text), None);
     }
 

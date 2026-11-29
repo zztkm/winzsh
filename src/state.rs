@@ -90,17 +90,17 @@ impl Shell {
         word.expand(self.home(), |key| self.get(key).to_owned())
     }
 
-    pub fn default_prompt(&self) -> String {
+    pub fn prompt_directory(&self) -> String {
         let home = Path::new(self.home());
         if home.is_absolute() {
             if let Some(relative) = strip_home_prefix(&self.cwd, home) {
                 if relative.as_os_str().is_empty() {
-                    return "~> ".into();
+                    return "~".into();
                 }
-                return format!("~\\{}> ", relative.display());
+                return format!("~\\{}", relative.display());
             }
         }
-        format!("{}> ", self.cwd.display())
+        self.cwd.display().to_string()
     }
 
     pub fn path(&self, path: impl AsRef<Path>) -> PathBuf {
@@ -224,40 +224,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_prompt_abbreviates_only_the_home_directory_and_its_descendants() {
+    fn prompt_directory_abbreviates_only_the_home_directory_and_its_descendants() {
         let mut shell = Shell::new().unwrap();
         shell.env.insert("HOME".into(), r"C:\Users\me".into());
         shell.cwd = PathBuf::from(r"C:\Users\me");
-        assert_eq!(shell.default_prompt(), "~> ");
+        assert_eq!(shell.prompt_directory(), "~");
         shell.cwd.push("dev");
-        assert_eq!(shell.default_prompt(), r"~\dev> ");
+        assert_eq!(shell.prompt_directory(), r"~\dev");
         shell.cwd = PathBuf::from(r"C:\Users\me-other");
-        assert_eq!(shell.default_prompt(), r"C:\Users\me-other> ");
+        assert_eq!(shell.prompt_directory(), r"C:\Users\me-other");
     }
 
     #[test]
-    fn default_prompt_matches_home_ignoring_case_but_preserves_the_suffix() {
+    fn prompt_directory_matches_home_ignoring_case_but_preserves_the_suffix() {
         let mut shell = Shell::new().unwrap();
         shell.env.insert("HOME".into(), r"C:\Users\mölle".into());
         for (cwd, expected) in [
-            (r"c:\USERS\MÖLLE", "~> "),
-            (r"c:\USERS\MÖLLE\Dev", r"~\Dev> "),
-            (r"C:\Users\MÖLLE-other", r"C:\Users\MÖLLE-other> "),
-            (r"D:\Users\MÖLLE", r"D:\Users\MÖLLE> "),
+            (r"c:\USERS\MÖLLE", "~"),
+            (r"c:\USERS\MÖLLE\Dev", r"~\Dev"),
+            (r"C:\Users\MÖLLE-other", r"C:\Users\MÖLLE-other"),
+            (r"D:\Users\MÖLLE", r"D:\Users\MÖLLE"),
         ] {
             shell.cwd = PathBuf::from(cwd);
-            assert_eq!(shell.default_prompt(), expected);
+            assert_eq!(shell.prompt_directory(), expected);
         }
     }
 
     #[test]
-    fn default_prompt_matches_unc_home_ignoring_case() {
+    fn prompt_directory_matches_unc_home_ignoring_case() {
         let mut shell = Shell::new().unwrap();
         shell
             .env
             .insert("HOME".into(), r"\\server\share\home".into());
         shell.cwd = PathBuf::from(r"\\SERVER\SHARE\HOME\Dev");
-        assert_eq!(shell.default_prompt(), r"~\Dev> ");
+        assert_eq!(shell.prompt_directory(), r"~\Dev");
     }
 }
 

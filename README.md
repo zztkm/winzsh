@@ -68,7 +68,9 @@ export PROMPT="winzsh> "
 
 ### プロンプトの色
 
-`PROMPT` には ANSI SGR（色や装飾を指定する `ESC[...m`）を記述できます。`.winzshrc` では ESC の代わりに `\e` が使えます。
+既定のプロンプトでは、作業ディレクトリを Soft Teal（`#7FD6D2`）、末尾の `>` を Amber（`#F2B84B`）で表示します。どちらも [ブランド配色](docs/brand-guidelines.md) を文字色にだけ使い、背景色、入力欄、コマンド出力の配色は変更しません。明るい背景で見づらい場合など、既定の色を無効にするには `.winzshrc` に `export NO_COLOR=1` を追加してください。
+
+`PROMPT` を設定すると、既定のプロンプトが置き換わります。ANSI SGR（色や装飾を指定する `ESC[...m`）も記述でき、明示した装飾には `NO_COLOR` の影響はありません。`.winzshrc` では ESC の代わりに `\e` が使えます。
 
 ```sh
 export PROMPT='\e[1;32mwinzsh> \e[0m'
