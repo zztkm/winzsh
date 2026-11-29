@@ -1,11 +1,52 @@
 use std::{
     collections::BTreeMap,
     env, io,
+    os::windows::ffi::OsStrExt,
     path::{Component, Path, PathBuf, Prefix},
     process::Command,
 };
 
 use crate::syntax::{Word, explicit_path};
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CompareStringOrdinal(
+        left: *const u16,
+        left_len: i32,
+        right: *const u16,
+        right_len: i32,
+        ignore_case: i32,
+    ) -> i32;
+}
+
+fn strip_home_prefix<'a>(cwd: &'a Path, home: &Path) -> Option<&'a Path> {
+    let mut remaining = cwd.components();
+    for expected in home.components() {
+        let actual = remaining.next()?;
+        if actual == expected {
+            continue;
+        }
+        if !matches!(
+            (actual, expected),
+            (Component::Prefix(_), Component::Prefix(_))
+                | (Component::Normal(_), Component::Normal(_))
+        ) {
+            return None;
+        }
+        let left: Vec<_> = actual.as_os_str().encode_wide().collect();
+        let right: Vec<_> = expected.as_os_str().encode_wide().collect();
+        let left_len = i32::try_from(left.len()).ok()?;
+        let right_len = i32::try_from(right.len()).ok()?;
+        const CSTR_EQUAL: i32 = 2;
+        // Both UTF-16 buffers are valid for their explicit lengths for this call.
+        if unsafe { CompareStringOrdinal(left.as_ptr(), left_len, right.as_ptr(), right_len, 1) }
+            != CSTR_EQUAL
+        {
+            return None;
+        }
+    }
+    Some(remaining.as_path())
+}
 
 #[derive(Clone)]
 pub struct Shell {
@@ -51,7 +92,7 @@ impl Shell {
     pub fn default_prompt(&self) -> String {
         let home = Path::new(self.home());
         if home.is_absolute() {
-            if let Ok(relative) = self.cwd.strip_prefix(home) {
+            if let Some(relative) = strip_home_prefix(&self.cwd, home) {
                 if relative.as_os_str().is_empty() {
                     return "~> ".into();
                 }
@@ -178,6 +219,31 @@ mod tests {
         assert_eq!(shell.default_prompt(), r"~\dev> ");
         shell.cwd = PathBuf::from(r"C:\Users\me-other");
         assert_eq!(shell.default_prompt(), r"C:\Users\me-other> ");
+    }
+
+    #[test]
+    fn default_prompt_matches_home_ignoring_case_but_preserves_the_suffix() {
+        let mut shell = Shell::new().unwrap();
+        shell.env.insert("HOME".into(), r"C:\Users\mölle".into());
+        for (cwd, expected) in [
+            (r"c:\USERS\MÖLLE", "~> "),
+            (r"c:\USERS\MÖLLE\Dev", r"~\Dev> "),
+            (r"C:\Users\MÖLLE-other", r"C:\Users\MÖLLE-other> "),
+            (r"D:\Users\MÖLLE", r"D:\Users\MÖLLE> "),
+        ] {
+            shell.cwd = PathBuf::from(cwd);
+            assert_eq!(shell.default_prompt(), expected);
+        }
+    }
+
+    #[test]
+    fn default_prompt_matches_unc_home_ignoring_case() {
+        let mut shell = Shell::new().unwrap();
+        shell
+            .env
+            .insert("HOME".into(), r"\\server\share\home".into());
+        shell.cwd = PathBuf::from(r"\\SERVER\SHARE\HOME\Dev");
+        assert_eq!(shell.default_prompt(), r"~\Dev> ");
     }
 }
 
