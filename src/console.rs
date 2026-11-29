@@ -274,7 +274,7 @@ impl Editor {
 
     fn redraw(&self, prompt: &str, line: &str, cursor: usize) -> io::Result<()> {
         let width = self.screen.clear_row()?;
-        let (prompt, used) = fit(prompt, width / 2);
+        let (prompt, used) = fit_prompt(prompt, width);
         let room = width - used;
         let mut start = 0;
         let mut before: usize = line[..cursor].chars().map(columns).sum();
@@ -457,6 +457,12 @@ fn columns(ch: char) -> usize {
     if ch.is_ascii() { 1 } else { 2 }
 }
 
+fn fit_prompt(prompt: &str, width: usize) -> (&str, usize) {
+    // Keep the full prompt when possible. Leave room for the scroll marker
+    // and one wide input character, rather than reserving half the row.
+    fit(prompt, width.saturating_sub(3))
+}
+
 fn fit(text: &str, width: usize) -> (&str, usize) {
     let mut used = 0;
     for (i, ch) in text.char_indices() {
@@ -466,4 +472,23 @@ fn fit(text: &str, width: usize) -> (&str, usize) {
         used += columns(ch);
     }
     (text, used)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_prompt;
+
+    #[test]
+    fn prompt_can_use_more_than_half_the_row() {
+        let prompt = r"C:\Users\takum\dev\github.com\zztkm\winzsh> ";
+        // An 80-column console has 79 usable columns before wrapping.
+        assert!(prompt.len() > 79 / 2);
+        assert_eq!(fit_prompt(prompt, 79), (prompt, prompt.len()));
+    }
+
+    #[test]
+    fn prompt_leaves_room_for_editing_in_a_narrow_console() {
+        assert_eq!(fit_prompt("作業> ", 7), ("作業", 4));
+        assert_eq!(fit_prompt("作業> ", 2), ("", 0));
+    }
 }
