@@ -392,10 +392,10 @@ impl Editor {
                     let candidate = completion
                         .take()
                         .or_else(|| Completion::new(&line, cursor, shell));
-                    if let Some(mut candidate) = candidate {
-                        if candidate.advance(&mut line, &mut cursor) {
-                            completion = Some(candidate);
-                        }
+                    if let Some(mut candidate) = candidate
+                        && candidate.advance(&mut line, &mut cursor)
+                    {
+                        completion = Some(candidate);
                     }
                 }
                 0x26 if history_pos > 0 => {

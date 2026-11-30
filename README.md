@@ -10,7 +10,7 @@ winzsh は [CalVer](https://calver.org/) の `YYYY.MM.MICRO` 形式を使いま�
 
 ## ビルドと起動
 
-Rust 1.87 以降と Windows の Rust ビルド環境が必要です。Windows x64 上で:
+Windows x64 に rustup と MSVC のビルド環境を用意してください。リポジトリのルートで次のコマンドを実行すると、rustup が `rust-toolchain.toml` で指定した Rust を使用します。
 
 ```text
 cargo build --release
@@ -96,17 +96,6 @@ export PROMPT='\e[1;32mwinzsh> \e[0m'
 
 この例ではプロンプトを太字の緑にします。色指定は表示幅に含まれず、プロンプトの描画後は自動でリセットされるため、入力行に色は引き継がれません。カーソル移動など SGR 以外の制御シーケンスは実行しません。Windows コンソールで ANSI 処理を有効にできない場合は、色なしで表示します。
 
-## ドキュメントサイト
+## ドキュメント
 
-[はじめに](docs/index.md)・[コマンドと構文](docs/commands.md)・[対話操作と設定](docs/interactive.md) を、`docs/` から vss で静的サイトに生成できます。vss CLI をインストールした環境で、リポジトリのルートから実行してください。
-
-```text
-cd docs
-vss serve
-```
-
-`http://localhost:8080` でプレビューできます。公開用には `docs/vss.toml` の `base_url` を公開先に合わせ、`docs/` で `vss build` を実行して `docs/dist/` の中身を配信してください。`dist/` は毎回再生成されるため、原稿や手書きのファイルは置かないでください。
-
-## 検証
-
-`cargo test` で構文・補完と、Windows ネイティブの引数渡し・バイナリパイプ・リダイレクト・非対話起動の統合テストを実行できます。対話モードでは Windows Terminal 上で矢印キー、Tab、編集中および外部コマンド実行中の Ctrl+C を確認できます。
+[はじめに](docs/index.md)・[コマンドと構文](docs/commands.md)・[対話操作と設定](docs/interactive.md)

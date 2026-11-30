@@ -1,0 +1,38 @@
+#:schema https://www.schemastore.org/prek.json
+
+[[repos]]
+repo = "builtin"
+hooks = [
+  { id = "trailing-whitespace", args = ["--markdown-linebreak-ext=md"] },
+  { id = "end-of-file-fixer" },
+  { id = "check-yaml" },
+  { id = "check-toml" },
+]
+
+[[repos]]
+repo = "local"
+
+[[repos.hooks]]
+id = "cargo-fmt"
+name = "cargo fmt"
+entry = "cargo fmt --all -- --check"
+language = "system"
+types = ["rust"]
+pass_filenames = false
+
+[[repos.hooks]]
+id = "cargo-clippy"
+name = "cargo clippy"
+entry = "cargo clippy --locked --all-targets -- -D warnings"
+language = "system"
+files = '(\.rs|^Cargo\.toml|^Cargo\.lock|^rust-toolchain\.toml|^\.?clippy\.toml|^\.cargo/config\.toml)$'
+pass_filenames = false
+
+# Cargo does not discover the standalone test fixture as a target.
+[[repos.hooks]]
+id = "rustfmt-fixtures"
+name = "rustfmt (test fixtures)"
+entry = "rustfmt --edition 2024 --check"
+language = "system"
+files = "^tests/fixtures/"
+types = ["rust"]

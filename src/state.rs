@@ -97,13 +97,13 @@ impl Shell {
 
     pub fn prompt_directory(&self) -> String {
         let home = Path::new(self.home());
-        if home.is_absolute() {
-            if let Some(relative) = strip_home_prefix(&self.cwd, home) {
-                if relative.as_os_str().is_empty() {
-                    return "~".into();
-                }
-                return format!("~\\{}", relative.display());
+        if home.is_absolute()
+            && let Some(relative) = strip_home_prefix(&self.cwd, home)
+        {
+            if relative.as_os_str().is_empty() {
+                return "~".into();
             }
+            return format!("~\\{}", relative.display());
         }
         self.cwd.display().to_string()
     }
@@ -156,10 +156,9 @@ impl Shell {
                 if let Some(cwd) = canonical_cwd
                     .get_or_init(|| fs::canonicalize(&self.cwd).ok())
                     .as_ref()
+                    && fs::canonicalize(&dir).is_ok_and(|resolved| resolved == *cwd)
                 {
-                    if fs::canonicalize(&dir).is_ok_and(|resolved| resolved == *cwd) {
-                        return None;
-                    }
+                    return None;
                 }
             }
             Some(dir)
