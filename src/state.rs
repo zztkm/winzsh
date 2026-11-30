@@ -57,6 +57,7 @@ pub struct Shell {
     pub cwd: PathBuf,
     pub env: BTreeMap<String, String>,
     pub aliases: BTreeMap<String, (String, Vec<Word>)>,
+    pub source_depth: usize,
     pub exit: Option<i32>,
     pub status: i32,
 }
@@ -71,6 +72,7 @@ impl Shell {
                 })
                 .collect(),
             aliases: BTreeMap::new(),
+            source_depth: 0,
             exit: None,
             status: 0,
         })

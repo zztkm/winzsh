@@ -113,6 +113,24 @@ pub fn is_attached() -> bool {
     }
 }
 
+// Never send screen controls to an inherited pipe or file.
+pub fn clear() -> io::Result<()> {
+    let handle = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
+    let mut mode = 0;
+    if unsafe { GetConsoleMode(handle, &mut mode) } == 0 {
+        return Ok(());
+    }
+    let screen = Screen(handle);
+    let info = screen.info()?;
+    for y in info.window.top..=info.window.bottom {
+        screen.erase_row(&info, y)?;
+    }
+    screen.position(Coord {
+        x: info.window.left,
+        y: info.window.top,
+    })
+}
+
 extern "system" fn ignore_interrupt(event: u32) -> Bool {
     // Control events are delivered to each attached process independently.
     i32::from(matches!(event, 0 | 1)) // CTRL_C_EVENT | CTRL_BREAK_EVENT
@@ -215,12 +233,11 @@ impl Screen {
         unsafe { ok(SetConsoleCursorPosition(self.0, pos)) }
     }
 
-    fn clear_row(&self) -> io::Result<usize> {
-        let info = self.info()?;
+    fn erase_row(&self, info: &ScreenInfo, y: i16) -> io::Result<()> {
         let count = u32::from(info.window.right.abs_diff(info.window.left)) + 1;
         let origin = Coord {
             x: info.window.left,
-            y: info.cursor.y,
+            y,
         };
         let mut written = 0;
         unsafe {
@@ -240,9 +257,18 @@ impl Screen {
                 &mut written,
             ))?;
         }
-        self.position(origin)?;
+        Ok(())
+    }
+
+    fn clear_row(&self) -> io::Result<usize> {
+        let info = self.info()?;
+        self.erase_row(&info, info.cursor.y)?;
+        self.position(Coord {
+            x: info.window.left,
+            y: info.cursor.y,
+        })?;
         // Leave the last column free so the editable view never wraps.
-        Ok(count.saturating_sub(1) as usize)
+        Ok(usize::from(info.window.right.abs_diff(info.window.left)))
     }
 }
 

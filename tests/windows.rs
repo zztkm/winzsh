@@ -378,6 +378,115 @@ fn tilde_and_default_cd_use_home_or_userprofile() {
 }
 
 #[test]
+fn source_uses_shell_cwd_and_keeps_state_and_last_status() {
+    let f = Fixture::new();
+    let dir = f.root().join("空白 日本語");
+    fs::write(
+        dir.join("設定 file"),
+        "\u{feff}source inner\r\ncd ..\r\nprobe exit 7\r\n# end\r\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("inner"),
+        "export MARK=更新\nalias show='echo $MARK'",
+    )
+    .unwrap();
+    let output = f.run(r#"cd "空白 日本語"; source "設定 file" || show; pwd"#);
+    assert!(output.status.success(), "{output:?}");
+    let mut lines = text(&output.stdout).lines();
+    assert_eq!(lines.next(), Some("更新"));
+    assert_eq!(Path::new(lines.next().unwrap()), f.root());
+    assert!(output.stderr.is_empty());
+
+    fs::write(dir.join("empty"), "# no commands\n\n").unwrap();
+    assert_eq!(
+        f.run(r#"cd "空白 日本語"; source "設定 file""#)
+            .status
+            .code(),
+        Some(7)
+    );
+    assert!(
+        f.run(r#"probe exit 3; source "空白 日本語\empty""#)
+            .status
+            .success()
+    );
+    fs::write(f.root().join("stop"), "exit\necho not-run").unwrap();
+    let output = f.run("probe exit 13; source stop; echo not-run");
+    assert_eq!(output.status.code(), Some(13));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn source_inherits_streams_but_pipeline_state_is_isolated() {
+    let f = Fixture::new();
+    fs::write(
+        f.root().join("pass"),
+        "export MARK=inner\nprobe copy\nsource nested",
+    )
+    .unwrap();
+    fs::write(
+        f.root().join("nested"),
+        "echo inside\nmissing\necho other > separate",
+    )
+    .unwrap();
+    let output = f.run(
+        "export MARK=outer; echo input | source pass 2> errors | probe copy > result; echo $MARK",
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(text(&output.stdout), "outer\n");
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        fs::read_to_string(f.root().join("result")).unwrap(),
+        "input\ninside\n"
+    );
+    assert_eq!(
+        fs::read_to_string(f.root().join("separate")).unwrap(),
+        "other\n"
+    );
+    assert!(
+        fs::read_to_string(f.root().join("errors"))
+            .unwrap()
+            .contains("missing: command not found")
+    );
+}
+
+#[test]
+fn source_reports_usage_read_and_recursion_errors() {
+    let f = Fixture::new();
+    fs::write(f.root().join("invalid"), [0xff]).unwrap();
+    fs::write(f.root().join("loop"), "source loop").unwrap();
+    for (line, code, message) in [
+        ("source", 2, "usage: source"),
+        ("source one two", 2, "usage: source"),
+        ("source absent", 1, "absent"),
+        ("source invalid", 1, "invalid"),
+        ("source loop", 1, "nesting limit"),
+    ] {
+        let output = f.run(&format!("{line} 2> err"));
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        assert!(output.stderr.is_empty());
+        assert!(
+            fs::read_to_string(f.root().join("err"))
+                .unwrap()
+                .contains(message)
+        );
+    }
+}
+
+#[test]
+fn clear_is_silent_on_redirected_output() {
+    let f = Fixture::new();
+    let output = f.run("clear && clear > file && clear | probe copy; which clear source");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(text(&output.stdout), "clear: builtin\nsource: builtin\n");
+    assert!(output.stderr.is_empty());
+    assert!(fs::read(f.root().join("file")).unwrap().is_empty());
+    let output = f.run("clear extra");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(text(&output.stderr).contains("usage: clear"));
+}
+
+#[test]
 fn scripts_and_redirected_input_do_not_load_rc_or_print_a_prompt() {
     let f = Fixture::new();
     fs::write(f.root().join(".winzshrc"), "echo wrong; exit 99\n").unwrap();

@@ -1,42 +1,49 @@
 use std::{
     collections::BTreeSet,
     fs::{self, File, OpenOptions},
-    io::{self, PipeWriter, Write},
+    io::{self, Write},
+    os::windows::io::OwnedHandle,
     path::Path,
     process::{Child, Stdio},
+    sync::Arc,
     thread::{self, JoinHandle},
 };
 
 use crate::{
+    console, run_file,
     state::Shell,
     syntax::{self, Command, Condition, Redirect, Word},
 };
 
 pub const BUILTINS: &[&str] = &[
-    "alias", "cd", "echo", "exit", "export", "ls", "pwd", "which",
+    "alias", "cd", "clear", "echo", "exit", "export", "ls", "pwd", "source", "which",
 ];
 
-enum Output {
-    Stdout,
-    Stderr,
-    Pipe(PipeWriter),
-    File(File),
+// None inherits the process stream. Sourced commands share the same open files
+// (and file offsets) unless they override a stream with a pipe or redirection.
+#[derive(Clone, Default)]
+pub struct Streams {
+    input: Option<Arc<File>>,
+    output: Option<Arc<File>>,
+    error: Option<Arc<File>>,
 }
-impl Output {
-    fn stdio(self) -> Stdio {
-        match self {
-            Self::Stdout | Self::Stderr => Stdio::inherit(),
-            Self::Pipe(p) => p.into(),
-            Self::File(f) => f.into(),
+
+impl Streams {
+    fn writer<'a>(file: &'a Option<Arc<File>>, default: impl Write + 'a) -> Box<dyn Write + 'a> {
+        match file.as_deref() {
+            Some(f) => Box::new(f),
+            None => Box::new(default),
         }
     }
 
-    fn writer(self) -> Box<dyn Write> {
-        match self {
-            Self::Stdout => Box::new(io::stdout()),
-            Self::Stderr => Box::new(io::stderr()),
-            Self::Pipe(p) => Box::new(p),
-            Self::File(f) => Box::new(f),
+    fn stderr(&self) -> Box<dyn Write + '_> {
+        Self::writer(&self.error, io::stderr())
+    }
+
+    fn stdio(file: &Option<Arc<File>>) -> io::Result<Stdio> {
+        match file {
+            Some(f) => f.try_clone().map(Stdio::from),
+            None => Ok(Stdio::inherit()),
         }
     }
 }
@@ -47,7 +54,7 @@ enum Running {
     Done(i32),
 }
 impl Running {
-    fn wait(self) -> i32 {
+    fn wait(self, err: &mut dyn Write) -> i32 {
         match self {
             Self::Child(mut child) => match child.wait() {
                 Ok(status) => {
@@ -58,10 +65,7 @@ impl Running {
                         code
                     }
                 }
-                Err(e) => {
-                    eprintln!("winzsh: wait: {e}");
-                    1
-                }
+                Err(e) => report(err, "wait", e, 1),
             },
             Self::Builtin(handle) => handle.join().unwrap_or(1),
             Self::Done(code) => code,
@@ -74,14 +78,13 @@ fn report(err: &mut dyn Write, command: &str, error: impl std::fmt::Display, cod
     code
 }
 
-fn output_file(path: &Path, append: bool) -> io::Result<Output> {
+fn output_file(path: &Path, append: bool) -> io::Result<File> {
     OpenOptions::new()
         .write(true)
         .create(true)
         .append(append)
         .truncate(!append)
         .open(path)
-        .map(Output::File)
 }
 
 impl Shell {
@@ -97,96 +100,97 @@ impl Shell {
         Ok(args)
     }
 
-    fn start(
-        &mut self,
-        command: Command,
-        mut input: Stdio,
-        mut output: Output,
-        isolated: bool,
-    ) -> Running {
-        let mut error = Output::Stderr;
+    fn start(&mut self, command: Command, mut streams: Streams, isolated: bool) -> Running {
         for (op, word) in command.redirects {
             let path = self.path(self.expand(&word));
             let result = match op {
-                Redirect::Input => File::open(&path).map(|f| input = f.into()),
-                Redirect::Output { append } => output_file(&path, append).map(|f| output = f),
-                Redirect::Error { append } => output_file(&path, append).map(|f| error = f),
+                Redirect::Input => File::open(&path).map(|f| streams.input = Some(f.into())),
+                Redirect::Output { append } => {
+                    output_file(&path, append).map(|f| streams.output = Some(f.into()))
+                }
+                Redirect::Error { append } => {
+                    output_file(&path, append).map(|f| streams.error = Some(f.into()))
+                }
             };
             if let Err(e) = result {
-                return Running::Done(report(&mut error.writer(), &path.to_string_lossy(), e, 1));
+                return Running::Done(report(&mut streams.stderr(), &path.to_string_lossy(), e, 1));
             }
         }
 
         let args = match self.arguments(&command.words) {
             Ok(args) => args,
-            Err(e) => return Running::Done(report(&mut error.writer(), "alias", e, 1)),
+            Err(e) => return Running::Done(report(&mut streams.stderr(), "alias", e, 1)),
         };
         let name = &args[0];
         if BUILTINS.contains(&name.as_str()) {
-            drop(input); // None of the builtins consume stdin.
             if isolated {
                 let mut shell = self.clone();
-                return match thread::Builder::new()
-                    .spawn(move || shell.builtin(&args, &mut output.writer(), &mut error.writer()))
-                {
+                return match thread::Builder::new().spawn(move || shell.builtin(&args, &streams)) {
                     Ok(handle) => Running::Builtin(handle),
                     Err(e) => Running::Done(report(&mut io::stderr(), "pipeline worker", e, 1)),
                 };
             }
-            return Running::Done(self.builtin(&args, &mut output.writer(), &mut error.writer()));
+            return Running::Done(self.builtin(&args, &streams));
         }
 
         let Some(path) = self.resolve(name) else {
-            return Running::Done(report(&mut error.writer(), name, "command not found", 127));
+            return Running::Done(report(
+                &mut streams.stderr(),
+                name,
+                "command not found",
+                127,
+            ));
         };
-        // Preserve a redirected stderr for reporting CreateProcess failures as well.
-        let child_stderr = match &error {
-            Output::File(file) => file.try_clone().map(Stdio::from),
-            _ => Ok(Stdio::inherit()),
-        };
-        match child_stderr.and_then(|stderr| {
-            self.external(&path, &args[1..])?
-                .stdin(input)
-                .stdout(output.stdio())
-                .stderr(stderr)
+        match self.external(&path, &args[1..]).and_then(|mut child| {
+            child
+                .stdin(Streams::stdio(&streams.input)?)
+                .stdout(Streams::stdio(&streams.output)?)
+                .stderr(Streams::stdio(&streams.error)?)
                 .spawn()
         }) {
             Ok(child) => Running::Child(child),
-            Err(e) => Running::Done(report(&mut error.writer(), name, e, 126)),
+            Err(e) => Running::Done(report(&mut streams.stderr(), name, e, 126)),
         }
     }
 
-    fn pipeline(&mut self, pipeline: Vec<Command>) -> io::Result<i32> {
+    fn pipeline(&mut self, pipeline: Vec<Command>, streams: &Streams) -> io::Result<i32> {
         let isolated = pipeline.len() > 1;
         let mut pipes = (1..pipeline.len())
             .map(|_| io::pipe())
             .collect::<io::Result<Vec<_>>>()?
             .into_iter();
-        let mut input = Stdio::inherit();
+        let mut input = streams.input.clone();
         let mut running = Vec::new();
         for command in pipeline {
-            let (output, next_input) = match pipes.next() {
-                Some((read, write)) => (Output::Pipe(write), read.into()),
-                None => (Output::Stdout, Stdio::inherit()),
+            let mut stage = Streams {
+                input: input.take(),
+                ..streams.clone()
             };
-            running.push(self.start(command, input, output, isolated));
-            input = next_input;
+            if let Some((read, write)) = pipes.next() {
+                stage.output = Some(Arc::new(File::from(OwnedHandle::from(write))));
+                input = Some(Arc::new(File::from(OwnedHandle::from(read))));
+            }
+            running.push(self.start(command, stage, isolated));
         }
         let mut status = 0;
         for runner in running {
-            status = runner.wait();
+            status = runner.wait(&mut streams.stderr());
         }
         Ok(status)
     }
 
-    pub fn run_line(&mut self, line: &str) {
+    // Blank and comment-only lines do not supply a script exit status.
+    pub fn run_line(&mut self, line: &str, streams: &Streams) -> Option<i32> {
         let program = match syntax::parse(line) {
             Ok(program) => program,
             Err(e) => {
-                self.status = report(&mut io::stderr(), "syntax", e, 2);
-                return;
+                self.status = report(&mut streams.stderr(), "syntax", e, 2);
+                return Some(self.status);
             }
         };
+        if program.is_empty() {
+            return None;
+        }
         for (condition, pipeline) in program {
             if self.exit.is_some() {
                 break;
@@ -196,24 +200,27 @@ impl Shell {
                 Condition::Success => self.status == 0,
                 Condition::Failure => self.status != 0,
             } {
-                self.status = match self.pipeline(pipeline) {
+                self.status = match self.pipeline(pipeline, streams) {
                     Ok(status) => status,
-                    Err(e) => report(&mut io::stderr(), "pipe", e, 1),
+                    Err(e) => report(&mut streams.stderr(), "pipe", e, 1),
                 };
             }
         }
+        Some(self.status)
     }
 
-    fn builtin(&mut self, args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    fn builtin(&mut self, args: &[String], streams: &Streams) -> i32 {
         let name = &args[0];
+        let mut err = streams.stderr();
+        let mut out = Streams::writer(&streams.output, io::stdout());
         match self
-            .builtin_inner(name, &args[1..], out, err)
+            .builtin_inner(name, &args[1..], streams, &mut out, &mut err)
             .and_then(|status| {
                 out.flush()?;
                 Ok(status)
             }) {
             Ok(status) => status,
-            Err(e) => report(err, name, e, 1),
+            Err(e) => report(&mut err, name, e, 1),
         }
     }
 
@@ -221,10 +228,35 @@ impl Shell {
         &mut self,
         name: &str,
         args: &[String],
+        streams: &Streams,
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> io::Result<i32> {
         match name {
+            "source" => {
+                let [path] = args else {
+                    return Ok(report(err, name, "usage: source FILE", 2));
+                };
+                if self.source_depth >= 32 {
+                    return Ok(report(err, name, "source nesting limit exceeded", 1));
+                }
+                let path = self.path(path);
+                self.source_depth += 1;
+                let result = run_file(self, &path, streams);
+                self.source_depth -= 1;
+                return Ok(match result {
+                    Ok(()) => self.status,
+                    Err(e) => report(err, name, format_args!("{}: {e}", path.display()), 1),
+                });
+            }
+            "clear" => {
+                if !args.is_empty() {
+                    return Ok(report(err, name, "usage: clear", 2));
+                }
+                if streams.output.is_none() {
+                    console::clear()?;
+                }
+            }
             "cd" => match args {
                 [] if !self.home().is_empty() => self.cwd = self.directory(self.home())?,
                 [path] if !path.is_empty() => self.cwd = self.directory(path)?,

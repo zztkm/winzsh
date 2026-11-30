@@ -13,6 +13,7 @@ use std::{
     path::Path,
 };
 
+use exec::Streams;
 use state::Shell;
 
 enum Mode {
@@ -58,30 +59,35 @@ fn mode() -> Result<Mode, &'static str> {
     Ok(Mode::Stdin { rc })
 }
 
-fn run_reader(shell: &mut Shell, reader: impl BufRead) -> io::Result<()> {
+fn run_reader(shell: &mut Shell, reader: impl BufRead, streams: &Streams) -> io::Result<()> {
+    let mut status = 0;
     for (index, line) in reader.lines().enumerate() {
         let line = line?;
-        shell.run_line(if index == 0 {
+        let line = if index == 0 {
             line.trim_start_matches('\u{feff}')
         } else {
             &line
-        });
+        };
+        if let Some(code) = shell.run_line(line, streams) {
+            status = code;
+        }
         if shell.exit.is_some() {
             break;
         }
     }
+    shell.status = status;
     Ok(())
 }
 
-fn run_file(shell: &mut Shell, path: &Path) -> io::Result<()> {
-    run_reader(shell, BufReader::new(File::open(path)?))
+fn run_file(shell: &mut Shell, path: &Path, streams: &Streams) -> io::Result<()> {
+    run_reader(shell, BufReader::new(File::open(path)?), streams)
 }
 
 fn load_rc(shell: &mut Shell) {
     let home = shell.get("USERPROFILE");
     if !home.is_empty() {
         let path = Path::new(home).join(".winzshrc");
-        if let Err(e) = run_file(shell, &path) {
+        if let Err(e) = run_file(shell, &path, &Streams::default()) {
             if e.kind() != io::ErrorKind::NotFound {
                 eprintln!("winzsh: {}: {e}", path.display());
             }
@@ -96,7 +102,9 @@ fn interactive(shell: &mut Shell, rc: bool) -> io::Result<()> {
     }
     while shell.exit.is_none() {
         match editor.read(shell)? {
-            console::Read::Line(line) => shell.run_line(&line),
+            console::Read::Line(line) => {
+                shell.run_line(&line, &Streams::default());
+            }
             console::Read::Interrupted => shell.status = 130,
             console::Read::Eof => break,
         }
@@ -113,12 +121,13 @@ fn run() -> Result<i32, (i32, String)> {
         return Ok(0);
     }
     let mut shell = Shell::new().map_err(|e| (1, e.to_string()))?;
+    let streams = Streams::default();
     match mode {
         Mode::Help => unreachable!(),
-        Mode::Command(command) => run_reader(&mut shell, command.as_bytes()),
-        Mode::Script(script) => run_file(&mut shell, Path::new(&script)),
+        Mode::Command(command) => run_reader(&mut shell, command.as_bytes(), &streams),
+        Mode::Script(script) => run_file(&mut shell, Path::new(&script), &streams),
         Mode::Stdin { rc } if console::is_attached() => interactive(&mut shell, rc),
-        Mode::Stdin { .. } => run_reader(&mut shell, io::stdin().lock()),
+        Mode::Stdin { .. } => run_reader(&mut shell, io::stdin().lock(), &streams),
     }
     .map_err(|e| (1, e.to_string()))?;
     Ok(shell.exit.unwrap_or(shell.status))
