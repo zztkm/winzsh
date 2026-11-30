@@ -2,5 +2,6 @@
 name = "winzsh"
 version = "2026.11.0-dev"
 edition = "2024"
+license = "MIT"
 rust-version = "1.87"
 description = "A small native Windows shell with zsh-like interactive editing"
