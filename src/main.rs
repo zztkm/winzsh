@@ -87,10 +87,10 @@ fn load_rc(shell: &mut Shell) {
     let home = shell.get("USERPROFILE");
     if !home.is_empty() {
         let path = Path::new(home).join(".winzshrc");
-        if let Err(e) = run_file(shell, &path, &Streams::default()) {
-            if e.kind() != io::ErrorKind::NotFound {
-                eprintln!("winzsh: {}: {e}", path.display());
-            }
+        if let Err(e) = run_file(shell, &path, &Streams::default())
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            eprintln!("winzsh: {}: {e}", path.display());
         }
     }
 }

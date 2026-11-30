@@ -1,0 +1,24 @@
+repos:
+  - repo: builtin
+    hooks:
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+
+  - repo: local
+    hooks:
+      - id: cargo-fmt
+        name: cargo fmt
+        entry: cargo fmt --all -- --check
+        language: system
+        types: [rust]
+        pass_filenames: false
+      # Cargo does not discover the standalone test fixture as a target.
+      - id: rustfmt-fixtures
+        name: rustfmt (test fixtures)
+        entry: rustfmt --edition 2024 --check
+        language: system
+        files: ^tests/fixtures/
+        types: [rust]

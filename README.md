@@ -10,7 +10,7 @@ winzsh は [CalVer](https://calver.org/) の `YYYY.MM.MICRO` 形式を使いま�
 
 ## ビルドと起動
 
-Rust 1.87 以降と Windows の Rust ビルド環境が必要です。Windows x64 上で:
+Windows x64 に rustup と MSVC のビルド環境を用意してください。リポジトリのルートで次のコマンドを実行すると、rustup が `rust-toolchain.toml` で指定した Rust を使用します。
 
 ```text
 cargo build --release
@@ -109,4 +109,23 @@ vss serve
 
 ## 検証
 
-`cargo test` で構文・補完と、Windows ネイティブの引数渡し・バイナリパイプ・リダイレクト・非対話起動の統合テストを実行できます。対話モードでは Windows Terminal 上で矢印キー、Tab、編集中および外部コマンド実行中の Ctrl+C を確認できます。
+クローン後にリポジトリのルートで次を実行すると、コミット前のチェックが有効になります。すでに [prek](https://prek.j178.dev/) があれば、最初の行は不要です。
+
+```text
+cargo install --locked prek --version 0.5.12
+prek install
+```
+
+コミット時はステージしたテキストの末尾空白・末尾改行、YAML / TOML の構文をチェックします。Rust の変更時は rustfmt も実行します。空白などが自動修正されたら差分を確認して再ステージしてください。Rust の整形差分は `cargo fmt --all` で修正できます（独立したテスト用プログラムは `rustfmt --edition 2024 tests/fixtures/probe.rs`）。
+
+PR と `main` への push では、GitHub Actions の **Windows checks** が次の検証を行います。ローカルでも Windows x64 上で同じチェックを実行できます。
+
+```text
+prek run --all-files
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all-targets
+```
+
+開発と CI は同じ stable リリースに固定します。Rust を更新する際は `Cargo.toml` の `rust-version` と `rust-toolchain.toml` の `channel` を同じバージョンに変更してください。CI は実際に使用した Rust が `rust-version` と一致することも確認します。
+
+テストには Windows ネイティブの引数渡し・バイナリパイプ・リダイレクト・非対話起動の統合テストが含まれます。対話操作を変更したときは、Windows Terminal 上でも矢印キー、Tab、編集中および外部コマンド実行中の Ctrl+C を確認してください。

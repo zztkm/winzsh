@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows checks
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check pinned Rust version
+        shell: pwsh
+        run: |
+          $required = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].rust_version
+          $actual = (rustc --version).Split(' ')[1]
+          if ($actual -ne $required) {
+            throw "Expected Rust $required from Cargo.toml, got $actual. Update rust-toolchain.toml and Cargo.toml together."
+          }
+
+      - name: Run prek on all files
+        uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
+        with:
+          prek-version: '0.5.12'
+          extra-args: --all-files
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked --all-targets

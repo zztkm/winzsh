@@ -9,7 +9,7 @@ winzsh は、Windows のパスとネイティブコマンドをそのまま使�
 
 ## 1. ビルドして起動する
 
-Windows 11 x64 に Rust 1.87 以降と Windows 向けの Rust ビルド環境を用意します。ソースを取得したら、リポジトリのルートで次のコマンドを実行してください。
+Windows 11 x64 に rustup と MSVC のビルド環境を用意します。Rust のバージョンはリポジトリの `rust-toolchain.toml` で指定しています。ソースを取得したら、リポジトリのルートで次のコマンドを実行してください。
 
 ```text
 cargo build --release
