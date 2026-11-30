@@ -2,6 +2,11 @@ use std::{ffi::c_void, io, mem::MaybeUninit, process::Stdio};
 
 use crate::{complete::Completion, state::Shell};
 
+mod layout;
+mod view;
+mod width;
+use view::InputView;
+
 type Handle = *mut c_void;
 type Bool = i32;
 const STD_INPUT_HANDLE: u32 = (-10_i32) as u32;
@@ -11,6 +16,8 @@ const LINE_INPUT: u32 = 0x0002;
 const ECHO_INPUT: u32 = 0x0004;
 const WINDOW_INPUT: u32 = 0x0008;
 const PROCESSED_OUTPUT: u32 = 0x0001;
+const WRAP_AT_EOL_OUTPUT: u32 = 0x0002;
+const DISABLE_NEWLINE_AUTO_RETURN: u32 = 0x0008;
 const VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
 const SGR_RESET: &str = "\x1b[0m";
 const SGR_FOREGROUND_RESET: &str = "\x1b[39m";
@@ -259,17 +266,6 @@ impl Screen {
         }
         Ok(())
     }
-
-    fn clear_row(&self) -> io::Result<usize> {
-        let info = self.info()?;
-        self.erase_row(&info, info.cursor.y)?;
-        self.position(Coord {
-            x: info.window.left,
-            y: info.cursor.y,
-        })?;
-        // Leave the last column free so the editable view never wraps.
-        Ok(usize::from(info.window.right.abs_diff(info.window.left)))
-    }
 }
 
 pub enum Read {
@@ -332,37 +328,6 @@ impl Editor {
         }
     }
 
-    fn redraw(&self, prompt: &Prompt, line: &str, cursor: usize) -> io::Result<()> {
-        let width = self.screen.clear_row()?;
-        let (visible, used) = fit_prompt(&prompt.text, width);
-        let room = width - used;
-        let mut start = 0;
-        let mut before: usize = line[..cursor].chars().map(columns).sum();
-        while before > room.saturating_sub(1) && start < cursor {
-            let ch = line[start..cursor].chars().next().unwrap();
-            before -= columns(ch);
-            start += ch.len_utf8();
-        }
-        self.screen.write_prompt(prompt, visible)?;
-        if start != 0 && room > 0 {
-            self.screen.write("<")?;
-        }
-        self.screen.write(&line[start..cursor])?;
-        let position = self.screen.info()?.cursor;
-        let remaining = room.saturating_sub(before + usize::from(start != 0));
-        let (tail, _) = fit(&line[cursor..], remaining);
-        self.screen.write(tail)?;
-        self.screen.position(position)
-    }
-
-    fn finish(&self, prompt: &Prompt, line: &str, suffix: &str) -> io::Result<()> {
-        self.screen.clear_row()?;
-        self.screen.write_prompt(prompt, &prompt.text)?;
-        self.screen.write(line)?;
-        self.screen.write(suffix)?;
-        self.screen.write("\r\n")
-    }
-
     pub fn read(&mut self, shell: &Shell) -> io::Result<Read> {
         let prompt = Prompt::for_shell(shell);
         let _editing = ModeGuard::change(self.input, |mode| {
@@ -378,11 +343,13 @@ impl Editor {
         let mut draft = String::new();
         let mut completion: Option<Completion> = None;
         let mut high_surrogate = None;
-        self.redraw(&prompt, &line, cursor)?;
+        let mut view = InputView::new(&prompt)?;
+        let mut glyphs = view.glyphs(&line)?;
+        view.redraw(&self.screen, &line, &glyphs, cursor)?;
         loop {
             let event = self.event()?;
             if event.kind == WINDOW_BUFFER_SIZE_EVENT {
-                self.redraw(&prompt, &line, cursor)?;
+                view.redraw(&self.screen, &line, &glyphs, cursor)?;
                 continue;
             }
             if event.kind != KEY_EVENT {
@@ -405,16 +372,16 @@ impl Editor {
             }
             match key.virtual_key {
                 _ if (key.virtual_key == 0x43 && ctrl) || key.unit == 3 => {
-                    self.finish(&prompt, &line, "^C")?;
+                    view.finish(&self.screen, &line, "^C")?;
                     return Ok(Read::Interrupted);
                 }
                 0x44 | 0x5a if ctrl && line.is_empty() => {
-                    self.finish(&prompt, "", "")?;
+                    view.finish(&self.screen, "", "")?;
                     return Ok(Read::Eof);
                 }
                 0x0d => {
                     // Enter
-                    self.finish(&prompt, &line, "")?;
+                    view.finish(&self.screen, &line, "")?;
                     if !line.trim().is_empty() && self.history.last() != Some(&line) {
                         self.history.push(line.clone());
                     }
@@ -465,20 +432,21 @@ impl Editor {
                     } else {
                         char::from_u32(u32::from(key.unit))
                     };
-                    for _ in 0..key.repeats {
-                        match key.virtual_key {
-                            0x25 => cursor = previous(&line, cursor),  // Left
-                            0x27 => cursor += next_len(&line, cursor), // Right
-                            0x08 => {
-                                let start = previous(&line, cursor);
-                                line.drain(start..cursor);
-                                cursor = start;
-                            }
-                            0x2e => {
-                                line.drain(cursor..cursor + next_len(&line, cursor));
-                            }
-                            _ => {
-                                if let Some(ch) = ch.filter(|ch| !ch.is_control()) {
+                    let repeats = key.repeats as isize;
+                    match key.virtual_key {
+                        0x25 => cursor = glyphs.shift(cursor, -repeats), // Left
+                        0x27 => cursor = glyphs.shift(cursor, repeats),  // Right
+                        0x08 => {
+                            let start = glyphs.shift(cursor, -repeats);
+                            line.drain(start..cursor);
+                            cursor = start;
+                        }
+                        0x2e => {
+                            line.drain(cursor..glyphs.shift(cursor, repeats));
+                        }
+                        _ => {
+                            if let Some(ch) = ch.filter(|ch| !ch.is_control()) {
+                                for _ in 0..key.repeats {
                                     line.insert(cursor, ch);
                                     cursor += ch.len_utf8();
                                 }
@@ -487,7 +455,9 @@ impl Editor {
                     }
                 }
             }
-            self.redraw(&prompt, &line, cursor)?;
+            glyphs = view.glyphs(&line)?;
+            cursor = glyphs.shift(cursor, 0);
+            view.redraw(&self.screen, &line, &glyphs, cursor)?;
         }
     }
 }
@@ -607,40 +577,9 @@ fn sgr(input: &str) -> Option<(&str, &str)> {
     Some((&tail[..end], tail[end..].strip_prefix('m')?))
 }
 
-fn next_len(line: &str, pos: usize) -> usize {
-    line[pos..].chars().next().map_or(0, char::len_utf8)
-}
-
-fn previous(line: &str, pos: usize) -> usize {
-    line[..pos].char_indices().next_back().map_or(0, |(i, _)| i)
-}
-
-fn columns(ch: char) -> usize {
-    // A conservative bound for the viewport. Query the real cursor position
-    // after writing the prefix instead of guessing the terminal's Unicode widths.
-    if ch.is_ascii() { 1 } else { 2 }
-}
-
-fn fit_prompt(prompt: &str, width: usize) -> (&str, usize) {
-    // Keep the full prompt when possible. Leave room for the scroll marker
-    // and one wide input character, rather than reserving half the row.
-    fit(prompt, width.saturating_sub(3))
-}
-
-fn fit(text: &str, width: usize) -> (&str, usize) {
-    let mut used = 0;
-    for (i, ch) in text.char_indices() {
-        if used + columns(ch) > width {
-            return (&text[..i], used);
-        }
-        used += columns(ch);
-    }
-    (text, used)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Prompt, Shell, fit_prompt};
+    use super::{Prompt, Shell, layout::Glyphs};
 
     #[test]
     fn prompt_accepts_literal_esc_and_backslash_e_sgr() {
@@ -655,10 +594,13 @@ mod tests {
     #[test]
     fn prompt_clips_visible_text_without_counting_or_splitting_sgr() {
         let prompt = Prompt::parse(r"\e[32m作業\e[m> ", true);
-        let (visible, used) = fit_prompt(&prompt.text, 6);
+        let glyphs = Glyphs::new(&prompt.text, |_| Ok(2)).unwrap();
+        let (end, used) = glyphs.fit(3);
+        let visible = &prompt.text[..end];
         assert_eq!((visible, used), ("作", 2));
         assert_eq!(prompt.styled(visible).as_deref(), Some("\x1b[32m作"));
-        let (visible, used) = fit_prompt(&prompt.text, 4);
+        let (end, used) = glyphs.fit(1);
+        let visible = &prompt.text[..end];
         assert_eq!((visible, used), ("", 0));
         assert_eq!(prompt.styled(visible), None);
     }
@@ -753,14 +695,17 @@ mod tests {
     #[test]
     fn prompt_can_use_more_than_half_the_row() {
         let prompt = r"C:\Users\takum\dev\github.com\zztkm\winzsh> ";
-        // An 80-column console has 79 usable columns before wrapping.
-        assert!(prompt.len() > 79 / 2);
-        assert_eq!(fit_prompt(prompt, 79), (prompt, prompt.len()));
+        assert!(prompt.len() > 80 / 2);
+        assert_eq!(
+            Glyphs::new(prompt, |_| unreachable!()).unwrap().fit(78),
+            (prompt.len(), prompt.len())
+        );
     }
 
     #[test]
     fn prompt_leaves_room_for_editing_in_a_narrow_console() {
-        assert_eq!(fit_prompt("作業> ", 7), ("作業", 4));
-        assert_eq!(fit_prompt("作業> ", 2), ("", 0));
+        let glyphs = Glyphs::new("作業> ", |_| Ok(2)).unwrap();
+        assert_eq!(glyphs.fit(4), ("作業".len(), 4));
+        assert_eq!(glyphs.fit(0), (0, 0));
     }
 }

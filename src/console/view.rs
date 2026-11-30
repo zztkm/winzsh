@@ -1,0 +1,209 @@
+use super::{
+    Coord, DISABLE_NEWLINE_AUTO_RETURN, ModeGuard, PROCESSED_OUTPUT, Prompt, Screen, ScreenInfo,
+    WRAP_AT_EOL_OUTPUT,
+    layout::{Glyphs, Layout},
+    width::Widths,
+};
+use std::io;
+
+// Physical footprint of this read only. Locate it relative to the console's
+// live cursor, not an absolute Y saved before the window scrolled.
+pub(super) struct InputView<'a> {
+    prompt: &'a Prompt,
+    prompt_glyphs: Glyphs,
+    widths: Widths,
+    first: usize,
+    painted: Vec<String>,
+    buffer_width: i16,
+    caret_row: usize,
+    caret_byte: usize,
+}
+
+impl<'a> InputView<'a> {
+    pub fn new(prompt: &'a Prompt) -> io::Result<Self> {
+        let mut widths = Widths::default();
+        Ok(Self {
+            prompt,
+            prompt_glyphs: Glyphs::new(&prompt.text, |g| widths.measure(g))?,
+            widths,
+            first: 0,
+            painted: Vec::new(),
+            buffer_width: 0,
+            caret_row: 0,
+            caret_byte: 0,
+        })
+    }
+
+    pub fn glyphs(&mut self, text: &str) -> io::Result<Glyphs> {
+        Glyphs::new(text, |g| self.widths.measure(g))
+    }
+
+    // Conhost reflows previously painted physical rows when its buffer gets
+    // narrower. Their old count/offset can no longer locate the prompt.
+    fn previous_size(&mut self, info: &ScreenInfo) -> io::Result<(usize, usize)> {
+        let original = (self.painted.len(), self.caret_row);
+        if info.size.x >= self.buffer_width {
+            return Ok(original);
+        }
+        let (mut rows, mut caret_row) = (0, 0);
+        for (i, row) in self.painted.iter().enumerate() {
+            let byte = if i == self.caret_row {
+                self.caret_byte
+            } else {
+                0
+            };
+            let text = &row[..row.trim_end_matches(' ').len().max(byte)];
+            let glyphs = Glyphs::new(text, |g| self.widths.measure(g))?;
+            let reflow = Layout::wrap(&glyphs, byte, 0, info.size.x as usize);
+            // An empty insertion row in our layout isn't text for the console to reflow.
+            let mut height = reflow.rows.iter().filter(|r| !r.is_empty()).count().max(1);
+            if i == self.caret_row {
+                // Some hosts truncate instead. If the cursor did not move
+                // with the text, keep the original footprint.
+                if reflow.caret.1 != info.cursor.x as usize {
+                    return Ok(original);
+                }
+                caret_row = rows + reflow.caret.0;
+                height = height.max(reflow.caret.0 + 1);
+            }
+            rows += height;
+        }
+        Ok((rows, caret_row))
+    }
+
+    fn footprint(&mut self, info: &ScreenInfo) -> io::Result<std::ops::Range<i16>> {
+        let (count, caret_row) = self.previous_size(info)?;
+        let top = i32::from(info.cursor.y) - caret_row as i32;
+        let bottom = (top + count as i32).min(i32::from(info.window.bottom) + 1);
+        let top = top.clamp(i32::from(info.window.top), i32::from(info.window.bottom));
+        Ok(top as i16..bottom as i16)
+    }
+
+    pub fn redraw(
+        &mut self,
+        screen: &Screen,
+        line: &str,
+        glyphs: &Glyphs,
+        cursor: usize,
+    ) -> io::Result<()> {
+        let mut info = screen.info()?;
+        let width = usize::from(info.window.right.abs_diff(info.window.left)) + 1;
+        let height = usize::from(info.window.bottom.abs_diff(info.window.top)) + 1;
+        // Clip only an overlong prompt, leaving space for a wide input glyph.
+        let (prompt_end, used) = self.prompt_glyphs.fit(width.saturating_sub(2));
+        let layout = Layout::wrap(glyphs, cursor, used, width);
+        self.first = layout.first_visible(self.first, height);
+        let rows = layout.rows.len().min(height) as i16;
+        let footprint = self.footprint(&info)?;
+        let mut top = footprint.start;
+        for y in top.saturating_add(rows)..footprint.end {
+            screen.erase_row(&info, y)?;
+        }
+
+        // Write each row explicitly: a full last column must not cause an
+        // implicit newline (or scroll away our anchor at the buffer bottom).
+        let _mode = ModeGuard::change(screen.0, |mode| {
+            (mode | PROCESSED_OUTPUT) & !WRAP_AT_EOL_OUTPUT
+        })?;
+        let extra = rows - (info.window.bottom - top + 1);
+        if extra > 0 {
+            screen.position(Coord {
+                x: info.window.left,
+                y: info.window.bottom,
+            })?;
+            screen.write(&"\n".repeat(extra as usize))?;
+            info = screen.info()?;
+            top = info.cursor.y - (rows - 1);
+        }
+        self.caret_row = layout.caret.0 - self.first;
+        self.buffer_width = info.size.x;
+        self.painted.resize_with(rows as usize, String::new);
+        for (offset, row) in layout.rows[self.first..]
+            .iter()
+            .take(rows as usize)
+            .enumerate()
+        {
+            let y = top + offset as i16;
+            screen.erase_row(&info, y)?;
+            screen.position(Coord {
+                x: info.window.left,
+                y,
+            })?;
+            let painted = &mut self.painted[offset];
+            painted.clear();
+            if self.first + offset == 0 {
+                painted.push_str(&self.prompt.text[..prompt_end]);
+                screen.write_prompt(self.prompt, painted)?;
+            }
+            if offset == self.caret_row {
+                self.caret_byte = painted.len() + (cursor - row.start);
+            }
+            let text = glyphs.row_text(line, row, width);
+            painted.push_str(text);
+            screen.write(text)?;
+        }
+        screen.position(Coord {
+            x: info.window.left + layout.caret.1 as i16,
+            y: top + self.caret_row as i16,
+        })
+    }
+
+    pub fn finish(&mut self, screen: &Screen, line: &str, suffix: &str) -> io::Result<()> {
+        let info = screen.info()?;
+        let footprint = self.footprint(&info)?;
+        let top = footprint.start;
+        for y in footprint {
+            screen.erase_row(&info, y)?;
+        }
+        screen.position(Coord {
+            x: info.window.left,
+            y: top,
+        })?;
+        // Echo the full command once, including portions above/below the view.
+        let _mode = ModeGuard::change(screen.0, |mode| {
+            (mode | PROCESSED_OUTPUT | WRAP_AT_EOL_OUTPUT) & !DISABLE_NEWLINE_AUTO_RETURN
+        })?;
+        screen.write_prompt(self.prompt, &self.prompt.text)?;
+        screen.write(line)?;
+        screen.write(suffix)?;
+        if screen.info()?.cursor.x != 0
+            || (self.prompt.text.is_empty() && line.is_empty() && suffix.is_empty())
+        {
+            screen.write("\r\n")?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::console::Rect;
+
+    #[test]
+    fn locates_all_old_rows_after_scroll_and_buffer_reflow() {
+        let prompt = Prompt::parse("> ", false);
+        let mut view = InputView::new(&prompt).unwrap();
+        view.buffer_width = 8;
+        view.painted = vec!["> abcdef".into(), "ghijkl".into()];
+        view.caret_row = 1;
+        view.caret_byte = 5;
+        let mut info = ScreenInfo {
+            size: Coord { x: 8, y: 20 },
+            cursor: Coord { x: 5, y: 12 },
+            attributes: 0,
+            window: Rect {
+                left: 0,
+                right: 7,
+                top: 10,
+                bottom: 15,
+            },
+            maximum_window_size: Coord { x: 8, y: 6 },
+        };
+        assert_eq!(view.footprint(&info).unwrap(), 11..13);
+        info.size.x = 4;
+        info.window.right = 3;
+        info.cursor = Coord { x: 1, y: 14 };
+        assert_eq!(view.footprint(&info).unwrap(), 11..15);
+    }
+}
