@@ -214,6 +214,22 @@ impl Shell {
         None
     }
 
+    pub fn resolve_prompt_exe(&self, name: &str) -> Option<PathBuf> {
+        let path = Path::new(name);
+        if !path.extension()?.eq_ignore_ascii_case("exe") {
+            return None;
+        }
+        if explicit_path(name) {
+            return (path.is_absolute() && path.is_file()).then(|| path.to_owned());
+        }
+        // This lookup runs automatically after cd. Never resolve a relative PATH
+        // entry against the new working directory.
+        env::split_paths(self.get("PATH"))
+            .filter(|dir| dir.is_absolute())
+            .map(|dir| dir.join(path))
+            .find(|exe| exe.is_file())
+    }
+
     pub fn external(&self, path: &Path, args: &[String]) -> io::Result<Command> {
         let mut command = if path
             .extension()
@@ -238,6 +254,33 @@ pub fn requires_explicit_interpreter(ext: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_exe_lookup_is_independent_of_the_working_directory() {
+        let exe = env::current_exe().unwrap();
+        let name = exe.file_name().unwrap().to_str().unwrap();
+        let bin = exe.parent().unwrap();
+        let mut shell = Shell::new().unwrap();
+        shell.cwd = bin.parent().unwrap().to_owned();
+        shell.env.insert(
+            "PATH".into(),
+            bin.file_name().unwrap().to_str().unwrap().into(),
+        );
+        assert_eq!(shell.resolve_prompt_exe(name), None);
+        assert_eq!(
+            shell.resolve_prompt_exe(exe.to_str().unwrap()),
+            Some(exe.clone())
+        );
+
+        shell.cwd = bin.to_owned();
+        shell.env.insert("PATH".into(), ";.".into());
+        assert_eq!(shell.resolve_prompt_exe(name), None);
+        assert_eq!(shell.resolve_prompt_exe(&format!(r".\{name}")), None);
+        shell
+            .env
+            .insert("PATH".into(), bin.to_str().unwrap().into());
+        assert_eq!(shell.resolve_prompt_exe(name), Some(exe));
+    }
 
     #[test]
     fn prompt_directory_abbreviates_only_the_home_directory_and_its_descendants() {

@@ -1,4 +1,4 @@
-use std::{ffi::c_void, io, mem::MaybeUninit};
+use std::{ffi::c_void, io, mem::MaybeUninit, process::Stdio};
 
 use crate::{complete::Completion, state::Shell};
 
@@ -338,10 +338,10 @@ impl Editor {
     }
 
     pub fn read(&mut self, shell: &Shell) -> io::Result<Read> {
+        let prompt = Prompt::for_shell(shell);
         let _editing = ModeGuard::change(self.input, |mode| {
             (mode | WINDOW_INPUT) & !(PROCESSED_INPUT | LINE_INPUT | ECHO_INPUT)
         })?;
-        let prompt = Prompt::for_shell(shell);
         let info = self.screen.info()?;
         if info.cursor.x > info.window.left {
             self.screen.write("\r\n")?;
@@ -483,11 +483,36 @@ struct Prompt {
 
 impl Prompt {
     fn for_shell(shell: &Shell) -> Self {
-        if let Some(text) = shell.env.get("PROMPT") {
+        if let Some(prompt) = Self::external(shell) {
+            prompt
+        } else if let Some(text) = shell.env.get("PROMPT") {
             Self::parse(text, true)
         } else {
             Self::builtin(&shell.prompt_directory(), shell.get("NO_COLOR").is_empty())
         }
+    }
+
+    fn external(shell: &Shell) -> Option<Self> {
+        let path = shell.resolve_prompt_exe(shell.get("PROMPT_COMMAND"))?;
+        let output = shell
+            .external(&path, &[])
+            .ok()?
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        Self::from_stdout(&output.stdout)
+    }
+
+    fn from_stdout(bytes: &[u8]) -> Option<Self> {
+        let mut text = std::str::from_utf8(bytes).ok()?;
+        while let Some(line) = text.strip_suffix('\n') {
+            text = line.strip_suffix('\r').unwrap_or(line);
+        }
+        (!text.is_empty()).then(|| Self::parse(text, true))
     }
 
     fn builtin(directory: &str, color: bool) -> Self {
@@ -638,8 +663,39 @@ mod tests {
     }
 
     #[test]
+    fn external_prompt_preserves_utf8_sgr_and_trailing_spaces() {
+        let prompt = Prompt::from_stdout("\x1b[32m(main) 🦀 \r\n\n".as_bytes()).unwrap();
+        assert_eq!(prompt.text, "(main) 🦀 ");
+        assert_eq!(
+            prompt.styled(&prompt.text).as_deref(),
+            Some("\x1b[32m(main) 🦀 ")
+        );
+        assert!(Prompt::from_stdout(b"\r\n").is_none());
+        assert!(Prompt::from_stdout(&[0xff]).is_none());
+    }
+
+    #[test]
+    fn unavailable_external_prompt_falls_back_to_fixed_prompt() {
+        let mut shell = Shell::new().unwrap();
+        shell.env.insert("PROMPT".into(), "fallback> ".into());
+        shell.env.insert("PATH".into(), String::new());
+        for path in [
+            "",
+            "my_prompt",
+            "zprompt.exe",
+            "zprompt.exe --flag",
+            r"C:\missing\winzsh-test-missing.exe",
+            r"C:\test.cmd",
+        ] {
+            shell.env.insert("PROMPT_COMMAND".into(), path.into());
+            assert_eq!(Prompt::for_shell(&shell).text, "fallback> ");
+        }
+    }
+
+    #[test]
     fn no_color_disables_only_the_default_prompt_style() {
         let mut shell = Shell::new().unwrap();
+        shell.env.remove("PROMPT_COMMAND");
         shell.env.remove("PROMPT");
         shell.env.insert("NO_COLOR".into(), "1".into());
 
