@@ -1,6 +1,6 @@
 # winzsh
 
-Windows のパスとネイティブコマンドをそのまま扱える、Windows 11 x64 向けの対話シェルです。Windows Terminal での利用を想定しています。実行時に外部クレート、WSL、MSYS は不要です。
+Windows のパスとネイティブコマンドをそのまま扱える、Windows 11 x64 向けの対話シェルです。
 
 ![winzsh の実行画面](assets/winzsh-screenshot.png)
 
@@ -16,8 +16,6 @@ Rust 1.87 以降と Windows の Rust ビルド環境が必要です。Windows x6
 cargo build --release
 target\release\winzsh.exe
 ```
-
-配布には `winzsh.exe` を使います。Windows Terminal から普段使いする場合は、プロファイルのコマンドラインに exe の絶対パスを指定してください。
 
 - `winzsh` — 標準入力・標準出力の両方がコンソールなら対話モード。それ以外は標準入力からコマンドを読む。
 - `winzsh --no-rc` — 起動設定を読まずに起動。
