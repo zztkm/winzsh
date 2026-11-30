@@ -30,8 +30,5 @@ jobs:
           prek-version: '0.5.12'
           extra-args: --all-files
 
-      - name: Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
-
       - name: Test
         run: cargo test --locked --all-targets

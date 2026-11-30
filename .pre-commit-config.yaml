@@ -15,6 +15,12 @@ repos:
         language: system
         types: [rust]
         pass_filenames: false
+      - id: cargo-clippy
+        name: cargo clippy
+        entry: cargo clippy --locked --all-targets -- -D warnings
+        language: system
+        files: '(\.rs|^Cargo\.toml|^Cargo\.lock|^rust-toolchain\.toml|^\.?clippy\.toml|^\.cargo/config\.toml)$'
+        pass_filenames: false
       # Cargo does not discover the standalone test fixture as a target.
       - id: rustfmt-fixtures
         name: rustfmt (test fixtures)

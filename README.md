@@ -96,36 +96,6 @@ export PROMPT='\e[1;32mwinzsh> \e[0m'
 
 この例ではプロンプトを太字の緑にします。色指定は表示幅に含まれず、プロンプトの描画後は自動でリセットされるため、入力行に色は引き継がれません。カーソル移動など SGR 以外の制御シーケンスは実行しません。Windows コンソールで ANSI 処理を有効にできない場合は、色なしで表示します。
 
-## ドキュメントサイト
+## ドキュメント
 
-[はじめに](docs/index.md)・[コマンドと構文](docs/commands.md)・[対話操作と設定](docs/interactive.md) を、`docs/` から vss で静的サイトに生成できます。vss CLI をインストールした環境で、リポジトリのルートから実行してください。
-
-```text
-cd docs
-vss serve
-```
-
-`http://localhost:8080` でプレビューできます。公開用には `docs/vss.toml` の `base_url` を公開先に合わせ、`docs/` で `vss build` を実行して `docs/dist/` の中身を配信してください。`dist/` は毎回再生成されるため、原稿や手書きのファイルは置かないでください。
-
-## 検証
-
-クローン後にリポジトリのルートで次を実行すると、コミット前のチェックが有効になります。すでに [prek](https://prek.j178.dev/) があれば、最初の行は不要です。
-
-```text
-cargo install --locked prek --version 0.5.12
-prek install
-```
-
-コミット時はステージしたテキストの末尾空白・末尾改行、YAML / TOML の構文をチェックします。Rust の変更時は rustfmt も実行します。空白などが自動修正されたら差分を確認して再ステージしてください。Rust の整形差分は `cargo fmt --all` で修正できます（独立したテスト用プログラムは `rustfmt --edition 2024 tests/fixtures/probe.rs`）。
-
-PR と `main` への push では、GitHub Actions の **Windows checks** が次の検証を行います。ローカルでも Windows x64 上で同じチェックを実行できます。
-
-```text
-prek run --all-files
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked --all-targets
-```
-
-開発と CI は同じ stable リリースに固定します。Rust を更新する際は `Cargo.toml` の `rust-version` と `rust-toolchain.toml` の `channel` を同じバージョンに変更してください。CI は実際に使用した Rust が `rust-version` と一致することも確認します。
-
-テストには Windows ネイティブの引数渡し・バイナリパイプ・リダイレクト・非対話起動の統合テストが含まれます。対話操作を変更したときは、Windows Terminal 上でも矢印キー、Tab、編集中および外部コマンド実行中の Ctrl+C を確認してください。
+[はじめに](docs/index.md)・[コマンドと構文](docs/commands.md)・[対話操作と設定](docs/interactive.md)
