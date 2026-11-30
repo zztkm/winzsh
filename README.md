@@ -1,3 +1,5 @@
+<img src="docs/static/mark.svg" alt="winzsh のロゴ" width="80" height="80">
+
 # winzsh
 
 Windows のパスとネイティブコマンドをそのまま扱える、Windows 11 x64 向けの対話シェルです。

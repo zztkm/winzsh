@@ -1,5 +1,7 @@
 ---
 title: はじめに
+post_slug: index
+og_image: og/index.png
 description: Windows 11 x64 で winzsh をビルドし、最初のコマンドを実行するまでのガイド。
 ---
 
