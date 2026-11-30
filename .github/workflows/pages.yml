@@ -1,0 +1,60 @@
+name: Documentation
+
+on:
+  pull_request:
+    paths:
+      - 'docs/**'
+      - '.github/workflows/pages.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build documentation
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build site with vss
+        working-directory: docs
+        env:
+          VSS_VERSION: v2026.11.3
+          VSS_SHA256: fec166a21a0c68600baf8b6643e8312f6f4da76af0cbd43b26e70287e7b7ce91
+        run: |
+          archive="$RUNNER_TEMP/vss_linux_amd64.tar.gz"
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/veltiosoft/vss/releases/download/$VSS_VERSION/vss_linux_amd64.tar.gz" -o "$archive"
+          echo "$VSS_SHA256  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" vss
+          "$RUNNER_TEMP/vss" build
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: docs/dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

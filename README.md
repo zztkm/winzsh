@@ -100,4 +100,4 @@ export PROMPT='\e[1;32mwinzsh> \e[0m'
 
 ## ドキュメント
 
-[はじめに](docs/index.md)・[コマンドと構文](docs/commands.md)・[対話操作と設定](docs/interactive.md)
+[はじめに](https://zztkm.github.io/winzsh/)・[コマンドと構文](https://zztkm.github.io/winzsh/commands.html)・[対話操作と設定](https://zztkm.github.io/winzsh/interactive.html)
