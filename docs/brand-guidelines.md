@@ -1,5 +1,7 @@
 ---
 title: ブランドガイドライン
+post_slug: brand-guidelines
+og_image: og/brand-guidelines.png
 description: winzsh のブランドパレットと、配色・コントラスト・デザイントークンの適用指針。
 ---
 

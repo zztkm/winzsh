@@ -1,5 +1,7 @@
 ---
 title: コマンドと構文
+post_slug: commands
+og_image: og/commands.png
 description: winzsh の組み込みコマンド、Windows のパスと変数の書き方、外部コマンドの検索・接続方法。
 ---
 

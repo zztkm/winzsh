@@ -1,5 +1,7 @@
 ---
 title: 対話操作と設定
+post_slug: interactive
+og_image: og/interactive.png
 description: winzsh のキー操作と履歴・補完の使い方、.winzshrc でのエイリアスやプロンプトの設定方法。
 ---
 

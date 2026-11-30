@@ -1,6 +1,7 @@
 site_title = "winzsh ドキュメント"
 site_description = "Windows のパスとネイティブコマンドをそのまま使える対話シェル、winzsh の日本語マニュアル。"
-base_url = "http://localhost:8080"
+# 公開先の URL（末尾の / は不要）。各ページの post_slug は .html を除く出力パスに合わせる。
+base_url = "https://zztkm.github.io/winzsh"
 dist = "dist"
 static = "static"
 layouts = "layouts"
