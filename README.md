@@ -2,6 +2,8 @@
 
 Windows のパスとネイティブコマンドをそのまま扱える、Windows 11 x64 向けの対話シェルです。Windows Terminal での利用を想定しています。実行時に外部クレート、WSL、MSYS は不要です。
 
+![winzsh の実行画面](assets/winzsh-screenshot.png)
+
 ## バージョニング
 
 winzsh は [CalVer](https://calver.org/) の `YYYY.MM.MICRO` 形式を使います。`YYYY.MM` はリリース年月（UTC）で、月はゼロ埋めしません。`MICRO` は毎月 `0` から始まるリリース番号です。開発版には `-dev` を付けます。たとえば、最初の開発版は `2026.11.0-dev`、その正式版は `2026.11.0`、同じ月の次の正式版は `2026.11.1` です。
