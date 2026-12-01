@@ -11,7 +11,7 @@ use std::{
 };
 
 use crate::{
-    console, run_file,
+    VERSION_LINE, console, run_file,
     state::Shell,
     syntax::{self, Command, Condition, Redirect, Word},
 };
@@ -20,7 +20,7 @@ mod dirs;
 
 pub const BUILTINS: &[&str] = &[
     "alias", "cd", "clear", "dirs", "echo", "exit", "export", "ls", "mkdir", "popd", "pushd",
-    "pwd", "source", "unalias", "unset", "which",
+    "pwd", "source", "unalias", "unset", "version", "which",
 ];
 
 // The command reader owns stdin in stdin-script mode. That default must
@@ -330,6 +330,12 @@ impl Shell {
                     Ok(()) => self.status,
                     Err(e) => report(err, name, e, 1),
                 });
+            }
+            "version" => {
+                if !args.is_empty() {
+                    return Ok(report(err, name, "usage: version", 2));
+                }
+                writeln!(out, "{VERSION_LINE}")?;
             }
             "clear" => {
                 if !args.is_empty() {

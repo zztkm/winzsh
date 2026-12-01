@@ -36,6 +36,7 @@ target\release\winzsh.exe
 ```
 
 - `winzsh` — 標準入力・標準出力の両方がコンソールなら対話モード。それ以外は標準入力からコマンドを読む。
+- `winzsh --version` — バージョンを表示して終了。winzsh のプロンプトでは `version` で同じ表示を確認できます。
 - `winzsh --no-rc` — 起動設定を読まずに起動。
 - `winzsh -c "pwd"` — 渡されたコマンドを実行。
 - `winzsh .\example.wz` — UTF-8 のスクリプトを実行。拡張子は自由です。
@@ -67,7 +68,7 @@ pwd; ls
 - バッチのパスや引数に `%`、二重引用符そのもの、制御文字が含まれる場合は、`cmd.exe` の再解釈を避けるため起動せずエラーにします。バッチは UNC の作業ディレクトリからは実行できません。
 - `.ps1` は検索・起動の対象外です。`powershell.exe -File .\build.ps1` のようにインタープリターを指定します。
 
-組み込み: `cd [DIR]`、`pushd [DIR]`、`popd`、`dirs [-p|-c]`、`pwd`、`ls [PATH...]`、`mkdir [-p] [--] DIR...`、`which COMMAND...`、`echo [ARG...]`、`alias [NAME=VALUE...]`、`unalias [--] NAME...` / `unalias -a`、`export [NAME=VALUE...]`、`unset [--] [NAME...]`、`source FILE`、`clear`、`exit [STATUS]`。
+組み込み: `cd [DIR]`、`pushd [DIR]`、`popd`、`dirs [-p|-c]`、`pwd`、`ls [PATH...]`、`mkdir [-p] [--] DIR...`、`which COMMAND...`、`echo [ARG...]`、`alias [NAME=VALUE...]`、`unalias [--] NAME...` / `unalias -a`、`export [NAME=VALUE...]`、`unset [--] [NAME...]`、`source FILE`、`clear`、`version`、`exit [STATUS]`。
 
 ## 対話操作と設定
 
