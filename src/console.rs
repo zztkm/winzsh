@@ -1,8 +1,9 @@
-use std::{ffi::c_void, io, mem::MaybeUninit, process::Stdio};
+use std::{ffi::c_void, io, mem::MaybeUninit};
 
 use crate::{complete::Completion, state::Shell};
 
 mod layout;
+mod prompt_process;
 mod view;
 mod width;
 use view::InputView;
@@ -490,17 +491,8 @@ impl Prompt {
 
     fn external(shell: &Shell) -> Option<Self> {
         let path = shell.resolve_prompt_exe(shell.get("PROMPT_COMMAND"))?;
-        let output = shell
-            .external(&path, &[])
-            .ok()?
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        if !output.status.success() {
-            return None;
-        }
-        Self::from_stdout(&output.stdout)
+        let bytes = prompt_process::capture(shell.external(&path, &[]).ok()?)?;
+        Self::from_stdout(&bytes)
     }
 
     fn from_stdout(bytes: &[u8]) -> Option<Self> {
@@ -640,6 +632,66 @@ mod tests {
         );
         assert!(Prompt::from_stdout(b"\r\n").is_none());
         assert!(Prompt::from_stdout(&[0xff]).is_none());
+    }
+
+    fn prompt_fixture() -> (crate::test_support::Temp, Shell) {
+        let dir = crate::test_support::Temp::new();
+        std::fs::write(dir.0.join("prompt.exe"), crate::test_support::probe()).unwrap();
+        let mut shell = Shell::new().unwrap();
+        shell.cwd.clone_from(&dir.0);
+        shell.status = 23;
+        for (key, value) in [
+            ("PATH", dir.0.to_str().unwrap()),
+            ("PROMPT_COMMAND", "prompt.exe"),
+            ("PROMPT", "fallback> "),
+            ("LABEL", "日本語"),
+        ] {
+            shell.env.insert(key.into(), value.into());
+        }
+        (dir, shell)
+    }
+
+    #[test]
+    fn external_prompt_accepts_complete_output_only_up_to_limit() {
+        let (_dir, mut shell) = prompt_fixture();
+        for (mode, expected) in [
+            ("ok", "日本語> ".into()),
+            ("16384", "x".repeat(16384)),
+            ("16385", "fallback> ".into()),
+            ("failed", "fallback> ".into()),
+        ] {
+            shell.env.insert("WINZSH_TEST_PROMPT".into(), mode.into());
+            assert_eq!(Prompt::for_shell(&shell).text, expected, "{mode}");
+            assert_eq!(shell.status, 23);
+        }
+    }
+
+    #[test]
+    fn stalled_prompt_and_descendant_holding_stdout_are_reaped() {
+        use std::time::{Duration, Instant};
+        for (mode, expected) in [
+            ("stall", "fallback> "),
+            ("descendant", "fallback> "),
+            ("closed-output", "root output"),
+        ] {
+            let (dir, mut shell) = prompt_fixture();
+            shell.env.insert("WINZSH_TEST_PROMPT".into(), mode.into());
+            let start = Instant::now();
+            assert_eq!(Prompt::for_shell(&shell).text, expected, "{mode}");
+            assert_eq!(shell.status, 23);
+            let held = dir.0.join("held");
+            // The fixture would release this exclusive file after 6s by itself.
+            loop {
+                assert!(
+                    start.elapsed() < Duration::from_secs(4),
+                    "{mode} not cleaned up"
+                );
+                if std::fs::File::open(&held).is_ok() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
     }
 
     #[test]

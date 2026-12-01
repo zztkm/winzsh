@@ -5,6 +5,10 @@ mod exec;
 mod state;
 mod syntax;
 
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod test_support;
+
 use std::{
     env,
     ffi::OsString,
