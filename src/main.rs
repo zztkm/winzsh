@@ -127,7 +127,9 @@ fn run() -> Result<i32, (i32, String)> {
         Mode::Command(command) => run_reader(&mut shell, command.as_bytes(), &streams),
         Mode::Script(script) => run_file(&mut shell, Path::new(&script), &streams),
         Mode::Stdin { rc } if console::is_attached() => interactive(&mut shell, rc),
-        Mode::Stdin { .. } => run_reader(&mut shell, io::stdin().lock(), &streams),
+        Mode::Stdin { .. } => {
+            run_reader(&mut shell, io::stdin().lock(), &Streams::for_stdin_script())
+        }
     }
     .map_err(|e| (1, e.to_string()))?;
     Ok(shell.exit.unwrap_or(shell.status))

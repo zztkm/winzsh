@@ -487,6 +487,51 @@ fn clear_is_silent_on_redirected_output() {
 }
 
 #[test]
+fn stdin_script_owns_its_input_including_inside_source() {
+    let f = Fixture::new();
+    fs::write(f.root().join("nested"), "probe copy > stolen").unwrap();
+    fs::write(f.root().join("data"), [0, 255, 10]).unwrap();
+    // More than a reader buffer: inheritance would let the child consume
+    // commands which the parent's BufReader hasn't fetched yet.
+    let script = format!(
+        "source nested\n# {}\nprobe copy < data > result\necho piped | probe copy\necho tail\n",
+        "x".repeat(128 * 1024)
+    );
+    let input = f.root().join("input.wz");
+    fs::write(&input, script).unwrap();
+    let output = f
+        .command()
+        .stdin(fs::File::open(input).unwrap())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(text(&output.stdout), "piped\ntail\n");
+    assert!(output.stderr.is_empty());
+    assert!(fs::read(f.root().join("stolen")).unwrap().is_empty());
+    assert_eq!(fs::read(f.root().join("result")).unwrap(), [0, 255, 10]);
+}
+
+#[test]
+fn command_and_script_file_inherit_data_on_stdin() {
+    let f = Fixture::new();
+    let bytes = [0, 255, 13, 10];
+    let input = f.root().join("input");
+    fs::write(&input, bytes).unwrap();
+    fs::write(f.root().join("copy.wz"), "probe copy").unwrap();
+    for args in [&["-c", "probe copy"][..], &["copy.wz"]] {
+        let output = f
+            .command()
+            .args(args)
+            .stdin(fs::File::open(&input).unwrap())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, bytes);
+        assert!(output.stderr.is_empty());
+    }
+}
+
+#[test]
 fn scripts_and_redirected_input_do_not_load_rc_or_print_a_prompt() {
     let f = Fixture::new();
     fs::write(f.root().join(".winzshrc"), "echo wrong; exit 99\n").unwrap();

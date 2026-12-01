@@ -19,16 +19,43 @@ pub const BUILTINS: &[&str] = &[
     "alias", "cd", "clear", "echo", "exit", "export", "ls", "pwd", "source", "which",
 ];
 
-// None inherits the process stream. Sourced commands share the same open files
+// The command reader owns stdin in stdin-script mode. That default must
+// propagate into source and pipeline stages just like a redirected file.
+#[derive(Clone, Default)]
+enum Input {
+    #[default]
+    Inherit,
+    Null,
+    File(Arc<File>),
+}
+
+impl Input {
+    fn stdio(&self) -> io::Result<Stdio> {
+        match self {
+            Self::Inherit => Ok(Stdio::inherit()),
+            Self::Null => Ok(Stdio::null()),
+            Self::File(f) => f.try_clone().map(Stdio::from),
+        }
+    }
+}
+
+// None inherits the process output stream. Sourced commands share the same open files
 // (and file offsets) unless they override a stream with a pipe or redirection.
 #[derive(Clone, Default)]
 pub struct Streams {
-    input: Option<Arc<File>>,
+    input: Input,
     output: Option<Arc<File>>,
     error: Option<Arc<File>>,
 }
 
 impl Streams {
+    pub fn for_stdin_script() -> Self {
+        Self {
+            input: Input::Null,
+            ..Self::default()
+        }
+    }
+
     fn writer<'a>(file: &'a Option<Arc<File>>, default: impl Write + 'a) -> Box<dyn Write + 'a> {
         match file.as_deref() {
             Some(f) => Box::new(f),
@@ -104,7 +131,7 @@ impl Shell {
         for (op, word) in command.redirects {
             let path = self.path(self.expand(&word));
             let result = match op {
-                Redirect::Input => File::open(&path).map(|f| streams.input = Some(f.into())),
+                Redirect::Input => File::open(&path).map(|f| streams.input = Input::File(f.into())),
                 Redirect::Output { append } => {
                     output_file(&path, append).map(|f| streams.output = Some(f.into()))
                 }
@@ -143,7 +170,7 @@ impl Shell {
         };
         match self.external(&path, &args[1..]).and_then(|mut child| {
             child
-                .stdin(Streams::stdio(&streams.input)?)
+                .stdin(streams.input.stdio()?)
                 .stdout(Streams::stdio(&streams.output)?)
                 .stderr(Streams::stdio(&streams.error)?)
                 .spawn()
@@ -163,12 +190,12 @@ impl Shell {
         let mut running = Vec::new();
         for command in pipeline {
             let mut stage = Streams {
-                input: input.take(),
+                input: std::mem::take(&mut input),
                 ..streams.clone()
             };
             if let Some((read, write)) = pipes.next() {
                 stage.output = Some(Arc::new(File::from(OwnedHandle::from(write))));
-                input = Some(Arc::new(File::from(OwnedHandle::from(read))));
+                input = Input::File(Arc::new(File::from(OwnedHandle::from(read))));
             }
             running.push(self.start(command, stage, isolated));
         }
