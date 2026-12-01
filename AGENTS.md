@@ -5,6 +5,7 @@
 - Windows x64 で作業する。クローン後に [prek](https://prek.j178.dev/) を用意し、リポジトリのルートで `prek install` を一度実行する。
 - Rust・Cargo 設定などの変更時は、コミット前に Clippy が全 Cargo ターゲットを検査する。警告も失敗として扱う。Clippy だけを手動で実行するには `prek run cargo-clippy --all-files`。
 - CI と同じフックを全件実行するには `prek run --all-files`。その後 `cargo test --locked --all-targets` で Windows 統合テストまで実行する。フックの定義は [prek.toml](prek.toml)、CI の手順は [.github/workflows/ci.yml](.github/workflows/ci.yml) を参照する。
+- 性能・対話の任意検証: `cargo build --locked --release` 後に `python tools/bench_ls.py`、`python tools/check_console.py`。Windows の Python 3 を使い、専用ディレクトリと専用コンソールで測る。測定条件・比較値・次の課題は [DEVELOPMENT.md](DEVELOPMENT.md) に記録している。
 - Rust を更新するときは `Cargo.toml` の `rust-version` と `rust-toolchain.toml` の `channel` を同じバージョンにする。
 
 ## 変更時の注意
