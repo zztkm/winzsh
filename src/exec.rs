@@ -1,7 +1,8 @@
 use std::{
     collections::BTreeSet,
+    fmt,
     fs::{self, File, OpenOptions},
-    io::{self, Write},
+    io::{self, BufWriter, Write},
     os::windows::io::OwnedHandle,
     path::Path,
     process::{Child, Stdio},
@@ -15,20 +16,50 @@ use crate::{
     syntax::{self, Command, Condition, Redirect, Word},
 };
 
+mod dirs;
+
 pub const BUILTINS: &[&str] = &[
-    "alias", "cd", "clear", "echo", "exit", "export", "ls", "pwd", "source", "which",
+    "alias", "cd", "clear", "dirs", "echo", "exit", "export", "ls", "popd", "pushd", "pwd",
+    "source", "unalias", "unset", "which",
 ];
 
-// None inherits the process stream. Sourced commands share the same open files
+// The command reader owns stdin in stdin-script mode. That default must
+// propagate into source and pipeline stages just like a redirected file.
+#[derive(Clone, Default)]
+enum Input {
+    #[default]
+    Inherit,
+    Null,
+    File(Arc<File>),
+}
+
+impl Input {
+    fn stdio(&self) -> io::Result<Stdio> {
+        match self {
+            Self::Inherit => Ok(Stdio::inherit()),
+            Self::Null => Ok(Stdio::null()),
+            Self::File(f) => f.try_clone().map(Stdio::from),
+        }
+    }
+}
+
+// None inherits the process output stream. Sourced commands share the same open files
 // (and file offsets) unless they override a stream with a pipe or redirection.
 #[derive(Clone, Default)]
 pub struct Streams {
-    input: Option<Arc<File>>,
+    input: Input,
     output: Option<Arc<File>>,
     error: Option<Arc<File>>,
 }
 
 impl Streams {
+    pub fn for_stdin_script() -> Self {
+        Self {
+            input: Input::Null,
+            ..Self::default()
+        }
+    }
+
     fn writer<'a>(file: &'a Option<Arc<File>>, default: impl Write + 'a) -> Box<dyn Write + 'a> {
         match file.as_deref() {
             Some(f) => Box::new(f),
@@ -104,7 +135,7 @@ impl Shell {
         for (op, word) in command.redirects {
             let path = self.path(self.expand(&word));
             let result = match op {
-                Redirect::Input => File::open(&path).map(|f| streams.input = Some(f.into())),
+                Redirect::Input => File::open(&path).map(|f| streams.input = Input::File(f.into())),
                 Redirect::Output { append } => {
                     output_file(&path, append).map(|f| streams.output = Some(f.into()))
                 }
@@ -143,7 +174,7 @@ impl Shell {
         };
         match self.external(&path, &args[1..]).and_then(|mut child| {
             child
-                .stdin(Streams::stdio(&streams.input)?)
+                .stdin(streams.input.stdio()?)
                 .stdout(Streams::stdio(&streams.output)?)
                 .stderr(Streams::stdio(&streams.error)?)
                 .spawn()
@@ -163,12 +194,12 @@ impl Shell {
         let mut running = Vec::new();
         for command in pipeline {
             let mut stage = Streams {
-                input: input.take(),
+                input: std::mem::take(&mut input),
                 ..streams.clone()
             };
             if let Some((read, write)) = pipes.next() {
                 stage.output = Some(Arc::new(File::from(OwnedHandle::from(write))));
-                input = Some(Arc::new(File::from(OwnedHandle::from(read))));
+                input = Input::File(Arc::new(File::from(OwnedHandle::from(read))));
             }
             running.push(self.start(command, stage, isolated));
         }
@@ -180,11 +211,22 @@ impl Shell {
     }
 
     // Blank and comment-only lines do not supply a script exit status.
-    pub fn run_line(&mut self, line: &str, streams: &Streams) -> Option<i32> {
+    pub fn run_line(
+        &mut self,
+        line: &str,
+        streams: &Streams,
+        location: Option<fmt::Arguments<'_>>,
+    ) -> Option<i32> {
         let program = match syntax::parse(line) {
             Ok(program) => program,
             Err(e) => {
-                self.status = report(&mut streams.stderr(), "syntax", e, 2);
+                let label = location.map(|at| format!("{at}: syntax"));
+                self.status = report(
+                    &mut streams.stderr(),
+                    label.as_deref().unwrap_or("syntax"),
+                    e,
+                    2,
+                );
                 return Some(self.status);
             }
         };
@@ -246,7 +288,7 @@ impl Shell {
                 self.source_depth -= 1;
                 return Ok(match result {
                     Ok(()) => self.status,
-                    Err(e) => report(err, name, format_args!("{}: {e}", path.display()), 1),
+                    Err(e) => report(err, name, e, 1),
                 });
             }
             "clear" => {
@@ -257,11 +299,8 @@ impl Shell {
                     console::clear()?;
                 }
             }
-            "cd" => match args {
-                [] if !self.home().is_empty() => self.cwd = self.directory(self.home())?,
-                [path] if !path.is_empty() => self.cwd = self.directory(path)?,
-                _ => return Ok(report(err, name, "usage: cd [directory]", 2)),
-            },
+            "cd" => return self.cd(args, out, err),
+            "pushd" | "popd" | "dirs" => return self.directory_stack(name, args, out, err),
             "pwd" => {
                 if !args.is_empty() {
                     return Ok(report(err, name, "usage: pwd", 2));
@@ -301,6 +340,31 @@ impl Shell {
                 }
                 return Ok(status);
             }
+            "unalias" => {
+                if matches!(args, [all] if all == "-a") {
+                    self.aliases.clear();
+                    return Ok(0);
+                }
+                let names = match args.split_first() {
+                    Some((end, rest)) if end == "--" && !rest.is_empty() => rest,
+                    Some((first, _)) if !first.starts_with('-') => args,
+                    _ => {
+                        return Ok(report(
+                            err,
+                            name,
+                            "usage: unalias [--] NAME... | unalias -a",
+                            2,
+                        ));
+                    }
+                };
+                let mut status = 0;
+                for key in names {
+                    if self.aliases.remove(key).is_none() {
+                        status = report(err, name, format_args!("{key}: not defined"), 1);
+                    }
+                }
+                return Ok(status);
+            }
             "alias" => {
                 if args.is_empty() {
                     for (key, (value, _)) in &self.aliases {
@@ -323,6 +387,26 @@ impl Shell {
                     } else {
                         return Ok(report(err, name, format_args!("{arg}: not defined"), 1));
                     }
+                }
+            }
+            "unset" => {
+                let names = match args.split_first() {
+                    Some((end, names)) if end == "--" => names,
+                    Some((flag, _)) if flag.starts_with('-') => {
+                        return Ok(report(err, name, "usage: unset [--] [NAME...]", 2));
+                    }
+                    _ => args,
+                };
+                // Match the names export can set, including Windows names
+                // that aren't shell identifiers. Reject invalid input first.
+                if names
+                    .iter()
+                    .any(|key| key.is_empty() || key.contains(['=', '\0']))
+                {
+                    return Ok(report(err, name, "invalid environment name", 2));
+                }
+                for key in names {
+                    self.env.remove(&key.to_uppercase());
                 }
             }
             "export" => {
@@ -362,16 +446,19 @@ impl Shell {
 
 fn list(path: &Path, out: &mut dyn Write) -> io::Result<()> {
     if path.metadata()?.is_dir() {
-        let mut entries = fs::read_dir(path)?.collect::<io::Result<Vec<_>>>()?;
-        entries.sort_by_key(|e| e.file_name());
-        for entry in entries {
-            let suffix = if entry.file_type()?.is_dir() {
-                "\\"
-            } else {
-                ""
-            };
-            writeln!(out, "{}{suffix}", entry.file_name().to_string_lossy())?;
+        let mut entries = fs::read_dir(path)?
+            .map(|entry| {
+                let entry = entry?;
+                Ok((entry.file_name(), entry.file_type()?.is_dir()))
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let mut out = BufWriter::new(out);
+        for (name, directory) in entries {
+            let suffix = if directory { "\\" } else { "" };
+            writeln!(out, "{}{suffix}", name.to_string_lossy())?;
         }
+        out.flush()?;
     } else {
         writeln!(out, "{}", path.display())?;
     }

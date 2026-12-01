@@ -55,6 +55,9 @@ fn strip_home_prefix<'a>(cwd: &'a Path, home: &Path) -> Option<&'a Path> {
 #[derive(Clone)]
 pub struct Shell {
     pub cwd: PathBuf,
+    pub previous_dir: Option<PathBuf>,
+    // Only saved entries; cwd is always the live top, even after ordinary cd.
+    pub saved_dirs: Vec<PathBuf>,
     pub env: BTreeMap<String, String>,
     pub aliases: BTreeMap<String, (String, Vec<Word>)>,
     pub source_depth: usize,
@@ -66,6 +69,8 @@ impl Shell {
     pub fn new() -> io::Result<Self> {
         Ok(Self {
             cwd: env::current_dir()?,
+            previous_dir: None,
+            saved_dirs: Vec::new(),
             env: env::vars_os()
                 .filter_map(|(k, v)| {
                     Some((k.into_string().ok()?.to_uppercase(), v.into_string().ok()?))
@@ -131,12 +136,7 @@ impl Shell {
 
     pub fn directory(&self, path: &str) -> io::Result<PathBuf> {
         let path = std::path::absolute(self.path(path))?;
-        if !path.metadata()?.is_dir() {
-            return Err(io::Error::new(
-                io::ErrorKind::NotADirectory,
-                "not a directory",
-            ));
-        }
+        ensure_directory(&path)?;
         Ok(path)
     }
 
@@ -245,6 +245,17 @@ impl Shell {
         };
         command.current_dir(&self.cwd).env_clear().envs(&self.env);
         Ok(command)
+    }
+}
+
+pub fn ensure_directory(path: &Path) -> io::Result<()> {
+    if path.metadata()?.is_dir() {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::NotADirectory,
+            "not a directory",
+        ))
     }
 }
 

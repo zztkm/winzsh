@@ -1,10 +1,19 @@
 # winzsh の開発メモ
 
+## プルリクエスト
+
+- 変更は原則として `gh stack`（`github/gh-stack`）で stacked PR として提出する。レビューできる変更単位ごとに 1 ブランチ・1 PR とし、その変更に必要なテストとドキュメントは同じ PR に含める。
+- 新しいスタックは `gh stack init --base main <ブランチ>` で始める。続く変更は `gh stack add <ブランチ>` で積み、各 PR の base は直前のブランチにする。無関係な作業を同じスタックに積んだり、単独で完結する変更を無理に分割したりしない。
+- 検証後に `gh stack submit` で GitHub に提出する。既存の PR は下の段から順に `gh stack link <PR番号> <PR番号> ...` で登録し、`gh stack checkout <PR番号>` で手元に取り込める。base を手動でつなぐだけで済ませず、`gh stack view --short` でスタック URL と PR の順序を確認する。
+- ローカル作業のみ・push 禁止の明示指示がある場合は、その指示を優先し、GitHub への提出は行わない。
+
 ## 検証
 
 - Windows x64 で作業する。クローン後に [prek](https://prek.j178.dev/) を用意し、リポジトリのルートで `prek install` を一度実行する。
 - Rust・Cargo 設定などの変更時は、コミット前に Clippy が全 Cargo ターゲットを検査する。警告も失敗として扱う。Clippy だけを手動で実行するには `prek run cargo-clippy --all-files`。
 - CI と同じフックを全件実行するには `prek run --all-files`。その後 `cargo test --locked --all-targets` で Windows 統合テストまで実行する。フックの定義は [prek.toml](prek.toml)、CI の手順は [.github/workflows/ci.yml](.github/workflows/ci.yml) を参照する。
+- 性能・対話の任意検証: `cargo build --locked --release` 後に `python tools/bench_ls.py`、`python tools/check_console.py`。Windows の Python 3 を使い、専用ディレクトリと専用コンソールで測る。測定条件・比較値・次の課題は [DEVELOPMENT.md](DEVELOPMENT.md) に記録している。
+- 絵文字を含む確定行の再描画はコンソールホストによって異なる。Rex で再現する場合は、上記ビルド後に `python tools/check_console.py --console-host "<Rex 同梱の OpenConsole.exe のパス>"` で同じホストの出力を検査できる。
 - Rust を更新するときは `Cargo.toml` の `rust-version` と `rust-toolchain.toml` の `channel` を同じバージョンにする。
 
 ## 変更時の注意

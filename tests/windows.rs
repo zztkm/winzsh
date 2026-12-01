@@ -5,53 +5,10 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
-    sync::{
-        OnceLock,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::{SystemTime, UNIX_EPOCH},
 };
 
-struct Temp(PathBuf);
-impl Temp {
-    fn new() -> Self {
-        static ID: AtomicU64 = AtomicU64::new(0);
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = env::temp_dir().join(format!(
-            "winzsh-test-{}-{timestamp}-{}",
-            std::process::id(),
-            ID.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-}
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn probe() -> &'static [u8] {
-    static PROBE: OnceLock<Vec<u8>> = OnceLock::new();
-    PROBE.get_or_init(|| {
-        let dir = Temp::new();
-        let out = dir.0.join("probe.exe");
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/probe.rs");
-        let compiler = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
-        let output = Command::new(compiler)
-            .arg(source)
-            .arg("-o")
-            .arg(&out)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        fs::read(out).unwrap()
-    })
-}
+mod support;
+use support::{Temp, probe};
 
 struct Fixture(Temp);
 impl Fixture {
@@ -336,6 +293,34 @@ fn pipes_are_concurrent_and_binary_and_redirects_compose() {
 }
 
 #[test]
+fn ls_preserves_names_order_and_failures_across_operands() {
+    let f = Fixture::new();
+    let entries = f.root().join("entries");
+    fs::create_dir(&entries).unwrap();
+    fs::write(entries.join("z file"), []).unwrap();
+    fs::create_dir(entries.join("a dir")).unwrap();
+    fs::write(entries.join("日本語"), []).unwrap();
+    let output = f.run(r#"ls entries absent "entries\z file" > result 2> errors"#);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty() && output.stderr.is_empty());
+    assert_eq!(
+        fs::read_to_string(f.root().join("result")).unwrap(),
+        format!(
+            "a dir\\\nz file\n日本語\n{}\n",
+            entries.join("z file").display()
+        )
+    );
+    assert!(
+        fs::read_to_string(f.root().join("errors"))
+            .unwrap()
+            .contains("absent")
+    );
+    let output = f.run("ls entries | probe copy");
+    assert!(output.status.success());
+    assert_eq!(text(&output.stdout), "a dir\\\nz file\n日本語\n");
+}
+
+#[test]
 fn state_does_not_leak_from_a_pipeline() {
     let f = Fixture::new();
     let output = f.run(r#"export MARK="日本 語"; alias hello='echo "${MARK}"'; hello; cd bin | probe copy; export MARK=changed | probe copy; probe env MARK; pwd"#);
@@ -347,6 +332,148 @@ fn state_does_not_leak_from_a_pipeline() {
 }
 
 #[test]
+fn unalias_restores_command_lookup_and_reports_missing_names() {
+    let f = Fixture::new();
+    fs::write(f.root().join("remove"), "unalias missing probe -other").unwrap();
+    let output = f.run("alias 'probe=echo shadow' '-other=echo dash'; unalias -a | .\\local.exe copy; probe; source remove 2> errors || which probe; probe exit 19");
+    assert_eq!(output.status.code(), Some(19), "{output:?}");
+    assert!(output.stderr.is_empty());
+    let mut lines = text(&output.stdout).lines();
+    assert_eq!(lines.next(), Some("shadow"));
+    assert_eq!(
+        Path::new(lines.next().unwrap()),
+        f.root().join("bin/probe.EXE")
+    );
+    assert_eq!(lines.next(), None);
+    assert_eq!(
+        fs::read_to_string(f.root().join("errors")).unwrap(),
+        "winzsh: unalias: missing: not defined\n"
+    );
+
+    let output =
+        f.run("alias -a=echo foo=echo; unalias -- -a; alias; unalias -a; alias; which unalias");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(text(&output.stdout), "foo=echo\nunalias: builtin\n");
+    for bad in ["unalias", "unalias --", "unalias -a foo", "unalias -x"] {
+        assert_eq!(f.run(bad).status.code(), Some(2));
+    }
+    assert_eq!(f.run("unalias nope").status.code(), Some(1));
+}
+
+#[test]
+fn unset_removes_names_from_shell_and_child_environment() {
+    let f = Fixture::new();
+    fs::write(f.root().join("remove"), "unset -- -flag MiXeD missing").unwrap();
+    let output = f.run("export mixed=ok -flag=yes; unset mixed | probe copy; probe env MIXED; source remove; probe has-env MIXED; probe has-env -flag; echo 'value='$mixed; unset && which unset");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        text(&output.stdout),
+        "ok\nfalse\nfalse\nvalue=\nunset: builtin\n"
+    );
+    assert!(output.stderr.is_empty());
+    let output = f.run("export PATHEXT=; unset PATHEXT; which probe");
+    assert!(output.status.success(), "{output:?}"); // absent restores default PATHEXT; empty would not
+    for bad in ["unset -f NAME", "unset NAME ''", "unset NAME BAD=VALUE"] {
+        let output = f.run(&format!("export NAME=kept; {bad} || probe env NAME"));
+        assert_eq!(text(&output.stdout), "kept\n");
+        assert_eq!(f.run(bad).status.code(), Some(2));
+    }
+}
+
+#[test]
+fn directory_stack_follows_source_cd_and_isolates_pipeline_changes() {
+    let f = Fixture::new();
+    fs::write(f.root().join("nav"), r#"pushd "空白 日本語\""#).unwrap();
+    let output = f.run(r"source nav > NUL && pushd ..\bin > NUL && dirs -p; dirs -c | probe copy; pushd > NUL && probe argv test && cd .. && popd && popd > NUL && dirs");
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty());
+    let bin = f.root().join("bin");
+    let japanese = f.root().join("空白 日本語");
+    let lines: Vec<_> = text(&output.stdout).lines().collect();
+    assert_eq!(lines.len(), 7);
+    assert_eq!(Path::new(lines[0]), bin);
+    assert_eq!(Path::new(lines[1]), japanese);
+    assert_eq!(Path::new(lines[2]), f.root());
+    assert_eq!(Path::new(lines[3]), japanese);
+    assert_eq!(lines[4], "[test]");
+    assert_eq!(
+        lines[5],
+        format!("{} {}", bin.display(), f.root().display())
+    );
+    assert_eq!(Path::new(lines[6]), f.root());
+}
+
+#[test]
+fn directory_stack_validates_operands_and_can_be_cleared() {
+    let f = Fixture::new();
+    fs::create_dir(f.root().join("-work")).unwrap();
+    let output = f.run("pushd -- -work > NUL; pushd absent 2> errors || dirs -p; dirs -c; popd");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("directory stack is empty"));
+    let paths: Vec<_> = text(&output.stdout).lines().map(Path::new).collect();
+    assert_eq!(paths, [f.root().join("-work").as_path(), f.root()]);
+    assert!(
+        fs::read_to_string(f.root().join("-work/errors"))
+            .unwrap()
+            .contains("absent")
+    );
+    assert_eq!(f.run("pushd").status.code(), Some(1));
+    for bad in ["pushd ''", "pushd a b", "pushd -work", "popd +1", "dirs -x"] {
+        assert_eq!(f.run(bad).status.code(), Some(2), "{bad}");
+    }
+    let output = f.run("which pushd popd dirs");
+    assert_eq!(
+        text(&output.stdout),
+        "pushd: builtin\npopd: builtin\ndirs: builtin\n"
+    );
+}
+
+#[test]
+fn cd_previous_toggles_and_is_local_to_the_shell() {
+    let f = Fixture::new();
+    fs::write(f.root().join("enter"), r#"cd "空白 日本語\""#).unwrap();
+    let output = f.run("source enter && cd - | probe copy && pwd && cd - && cd - && pwd");
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty());
+    let dir = f.root().join("空白 日本語");
+    let paths: Vec<_> = text(&output.stdout).lines().map(Path::new).collect();
+    assert_eq!(paths, [f.root(), &dir, f.root(), &dir, &dir]);
+}
+
+#[test]
+fn cd_previous_requires_a_successful_move() {
+    let f = Fixture::new();
+    fs::create_dir(f.root().join("-")).unwrap();
+    let output = f.run("cd -");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(text(&output.stderr).contains("cd: no previous directory"));
+
+    let output = f.run(r"cd .\- && cd missing || cd -");
+    assert!(output.status.success(), "{output:?}");
+    assert!(!output.stderr.is_empty());
+    assert_eq!(Path::new(text(&output.stdout).trim_end()), f.root());
+    assert_eq!(f.run("cd - extra").status.code(), Some(2));
+}
+
+#[test]
+fn cd_previous_tracks_stack_moves_without_consuming_stack_entries() {
+    let f = Fixture::new();
+    let output = f.run(r#"pushd bin > NUL && cd - && cd "空白 日本語" && pushd > NUL && cd - && cd ..\bin && popd > NUL && dirs -c && cd -"#);
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty());
+    let paths: Vec<_> = text(&output.stdout).lines().map(Path::new).collect();
+    assert_eq!(
+        paths,
+        [
+            f.root(),
+            &f.root().join("空白 日本語"),
+            &f.root().join("bin")
+        ]
+    );
+}
+
+#[test]
 fn tilde_and_default_cd_use_home_or_userprofile() {
     let f = Fixture::new();
     let home = f.root().join("空白 日本語");
@@ -355,13 +482,13 @@ fn tilde_and_default_cd_use_home_or_userprofile() {
         .env("HOME", &home)
         .args([
             "-c",
-            r"cd ~ && pwd && cd .. && cd && pwd && echo ok > ~\output.txt",
+            r"cd ~ && pwd && cd .. && cd && pwd && echo ok > ~\output.txt && cd -",
         ])
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     let paths: Vec<_> = text(&output.stdout).lines().map(Path::new).collect();
-    assert_eq!(paths, [home.as_path(), home.as_path()]);
+    assert_eq!(paths, [home.as_path(), home.as_path(), f.root()]);
     assert_eq!(fs::read_to_string(home.join("output.txt")).unwrap(), "ok\n");
 
     let output = f
@@ -474,6 +601,45 @@ fn source_reports_usage_read_and_recursion_errors() {
 }
 
 #[test]
+fn script_diagnostics_locate_the_failing_input_without_changing_execution() {
+    let f = Fixture::new();
+    let inner = f.root().join("空白 日本語").join("inner.wz");
+    fs::write(&inner, "\u{feff}echo before\r\n# comment\r\necho 'bad\r\n").unwrap();
+    fs::write(f.root().join("outer"), r#"source "空白 日本語\inner.wz""#).unwrap();
+    let output = f.run("source outer 2> diagnostic");
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(text(&output.stdout), "before\n");
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        fs::read_to_string(f.root().join("diagnostic")).unwrap(),
+        format!("winzsh: {}:3: syntax: unclosed quote\n", inner.display())
+    );
+
+    let output = f.run("echo before\necho \"\necho after");
+    assert!(output.status.success());
+    assert_eq!(text(&output.stdout), "before\nafter\n");
+    assert_eq!(
+        text(&output.stderr),
+        "winzsh: -c:2: syntax: unclosed quote\n"
+    );
+
+    let bad = f.root().join("bad.wz");
+    fs::write(&bad, b"# ok\n\xff\necho not-run").unwrap();
+    let output = f.command().arg(&bad).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(text(&output.stderr).starts_with(&format!("winzsh: {}:2: ", bad.display())));
+
+    let output = f
+        .command()
+        .stdin(fs::File::open(bad).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).starts_with("winzsh: <stdin>:2: "));
+}
+
+#[test]
 fn clear_is_silent_on_redirected_output() {
     let f = Fixture::new();
     let output = f.run("clear && clear > file && clear | probe copy; which clear source");
@@ -484,6 +650,51 @@ fn clear_is_silent_on_redirected_output() {
     let output = f.run("clear extra");
     assert_eq!(output.status.code(), Some(2));
     assert!(text(&output.stderr).contains("usage: clear"));
+}
+
+#[test]
+fn stdin_script_owns_its_input_including_inside_source() {
+    let f = Fixture::new();
+    fs::write(f.root().join("nested"), "probe copy > stolen").unwrap();
+    fs::write(f.root().join("data"), [0, 255, 10]).unwrap();
+    // More than a reader buffer: inheritance would let the child consume
+    // commands which the parent's BufReader hasn't fetched yet.
+    let script = format!(
+        "source nested\n# {}\nprobe copy < data > result\necho piped | probe copy\necho tail\n",
+        "x".repeat(128 * 1024)
+    );
+    let input = f.root().join("input.wz");
+    fs::write(&input, script).unwrap();
+    let output = f
+        .command()
+        .stdin(fs::File::open(input).unwrap())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(text(&output.stdout), "piped\ntail\n");
+    assert!(output.stderr.is_empty());
+    assert!(fs::read(f.root().join("stolen")).unwrap().is_empty());
+    assert_eq!(fs::read(f.root().join("result")).unwrap(), [0, 255, 10]);
+}
+
+#[test]
+fn command_and_script_file_inherit_data_on_stdin() {
+    let f = Fixture::new();
+    let bytes = [0, 255, 13, 10];
+    let input = f.root().join("input");
+    fs::write(&input, bytes).unwrap();
+    fs::write(f.root().join("copy.wz"), "probe copy").unwrap();
+    for args in [&["-c", "probe copy"][..], &["copy.wz"]] {
+        let output = f
+            .command()
+            .args(args)
+            .stdin(fs::File::open(&input).unwrap())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, bytes);
+        assert!(output.stderr.is_empty());
+    }
 }
 
 #[test]

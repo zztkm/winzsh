@@ -1,8 +1,9 @@
-use std::{ffi::c_void, io, mem::MaybeUninit, process::Stdio};
+use std::{ffi::c_void, io, mem::MaybeUninit};
 
 use crate::{complete::Completion, state::Shell};
 
 mod layout;
+mod prompt_process;
 mod view;
 mod width;
 use view::InputView;
@@ -343,13 +344,14 @@ impl Editor {
         let mut draft = String::new();
         let mut completion: Option<Completion> = None;
         let mut high_surrogate = None;
-        let mut view = InputView::new(&prompt)?;
+        let mut view = InputView::new(&prompt, &self.screen)?;
         let mut glyphs = view.glyphs(&line)?;
-        view.redraw(&self.screen, &line, &glyphs, cursor)?;
+        view.redraw(&line, &glyphs, cursor)?;
         loop {
             let event = self.event()?;
             if event.kind == WINDOW_BUFFER_SIZE_EVENT {
-                view.redraw(&self.screen, &line, &glyphs, cursor)?;
+                glyphs = view.resize(&line)?;
+                view.redraw(&line, &glyphs, cursor)?;
                 continue;
             }
             if event.kind != KEY_EVENT {
@@ -372,16 +374,16 @@ impl Editor {
             }
             match key.virtual_key {
                 _ if (key.virtual_key == 0x43 && ctrl) || key.unit == 3 => {
-                    view.finish(&self.screen, &line, "^C")?;
+                    view.finish(&line, "^C")?;
                     return Ok(Read::Interrupted);
                 }
                 0x44 | 0x5a if ctrl && line.is_empty() => {
-                    view.finish(&self.screen, "", "")?;
+                    view.finish("", "")?;
                     return Ok(Read::Eof);
                 }
                 0x0d => {
                     // Enter
-                    view.finish(&self.screen, &line, "")?;
+                    view.finish(&line, "")?;
                     if !line.trim().is_empty() && self.history.last() != Some(&line) {
                         self.history.push(line.clone());
                     }
@@ -457,7 +459,7 @@ impl Editor {
             }
             glyphs = view.glyphs(&line)?;
             cursor = glyphs.shift(cursor, 0);
-            view.redraw(&self.screen, &line, &glyphs, cursor)?;
+            view.redraw(&line, &glyphs, cursor)?;
         }
     }
 }
@@ -490,17 +492,8 @@ impl Prompt {
 
     fn external(shell: &Shell) -> Option<Self> {
         let path = shell.resolve_prompt_exe(shell.get("PROMPT_COMMAND"))?;
-        let output = shell
-            .external(&path, &[])
-            .ok()?
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        if !output.status.success() {
-            return None;
-        }
-        Self::from_stdout(&output.stdout)
+        let bytes = prompt_process::capture(shell.external(&path, &[]).ok()?)?;
+        Self::from_stdout(&bytes)
     }
 
     fn from_stdout(bytes: &[u8]) -> Option<Self> {
@@ -640,6 +633,66 @@ mod tests {
         );
         assert!(Prompt::from_stdout(b"\r\n").is_none());
         assert!(Prompt::from_stdout(&[0xff]).is_none());
+    }
+
+    fn prompt_fixture() -> (crate::test_support::Temp, Shell) {
+        let dir = crate::test_support::Temp::new();
+        std::fs::write(dir.0.join("prompt.exe"), crate::test_support::probe()).unwrap();
+        let mut shell = Shell::new().unwrap();
+        shell.cwd.clone_from(&dir.0);
+        shell.status = 23;
+        for (key, value) in [
+            ("PATH", dir.0.to_str().unwrap()),
+            ("PROMPT_COMMAND", "prompt.exe"),
+            ("PROMPT", "fallback> "),
+            ("LABEL", "日本語"),
+        ] {
+            shell.env.insert(key.into(), value.into());
+        }
+        (dir, shell)
+    }
+
+    #[test]
+    fn external_prompt_accepts_complete_output_only_up_to_limit() {
+        let (_dir, mut shell) = prompt_fixture();
+        for (mode, expected) in [
+            ("ok", "日本語> ".into()),
+            ("16384", "x".repeat(16384)),
+            ("16385", "fallback> ".into()),
+            ("failed", "fallback> ".into()),
+        ] {
+            shell.env.insert("WINZSH_TEST_PROMPT".into(), mode.into());
+            assert_eq!(Prompt::for_shell(&shell).text, expected, "{mode}");
+            assert_eq!(shell.status, 23);
+        }
+    }
+
+    #[test]
+    fn stalled_prompt_and_descendant_holding_stdout_are_reaped() {
+        use std::time::{Duration, Instant};
+        for (mode, expected) in [
+            ("stall", "fallback> "),
+            ("descendant", "fallback> "),
+            ("closed-output", "root output"),
+        ] {
+            let (dir, mut shell) = prompt_fixture();
+            shell.env.insert("WINZSH_TEST_PROMPT".into(), mode.into());
+            let start = Instant::now();
+            assert_eq!(Prompt::for_shell(&shell).text, expected, "{mode}");
+            assert_eq!(shell.status, 23);
+            let held = dir.0.join("held");
+            // The fixture would release this exclusive file after 6s by itself.
+            loop {
+                assert!(
+                    start.elapsed() < Duration::from_secs(4),
+                    "{mode} not cleaned up"
+                );
+                if std::fs::File::open(&held).is_ok() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
     }
 
     #[test]
