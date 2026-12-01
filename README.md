@@ -71,7 +71,7 @@ pwd; ls
 | Ctrl+C | 編集中の行を取り消し。外部コマンドの実行中はコンソールの Ctrl+C イベントに任せ、終了後にプロンプトへ戻る |
 | 空行で Ctrl+D または Ctrl+Z | シェルを終了 |
 
-対話起動時にだけ `%USERPROFILE%\.winzshrc` を読み込みます。作業ディレクトリの設定は自動では読み込みません。設定ファイルは通常のコマンドと同じ構文を使います。編集後は `source "$USERPROFILE\.winzshrc"` で、シェルを終了せずに再読み込みできます。
+対話起動時にだけ `%USERPROFILE%\.winzshrc` を読み込みます。`USERPROFILE` が未設定・空・相対パスなら読み込みをスキップし、作業ディレクトリの設定を代わりに使うことはありません。設定ファイルは通常のコマンドと同じ構文を使います。編集後は `source "$USERPROFILE\.winzshrc"` で、シェルを終了せずに再読み込みできます。
 
 ```sh
 # %USERPROFILE%\.winzshrc

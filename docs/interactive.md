@@ -29,7 +29,7 @@ alias ll='ls'
 export EDITOR=notepad.exe
 ```
 
-作業ディレクトリの `.winzshrc` は読み込みません。設定を一時的に使わずに起動するには `winzsh --no-rc` を使います。
+`USERPROFILE` が絶対パスでなければ起動設定を読み込みません。作業ディレクトリの `.winzshrc` を代わりに読むことはありません。設定を一時的に使わずに起動するには `winzsh --no-rc` を使います。
 
 ## プロンプトを変える
 

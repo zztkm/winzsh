@@ -10,7 +10,7 @@ use std::{
     ffi::OsString,
     fs::File,
     io::{self, BufRead, BufReader},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use exec::Streams;
@@ -83,15 +83,17 @@ fn run_file(shell: &mut Shell, path: &Path, streams: &Streams) -> io::Result<()>
     run_reader(shell, BufReader::new(File::open(path)?), streams)
 }
 
+fn rc_path(profile: &str) -> Option<PathBuf> {
+    let profile = Path::new(profile);
+    profile.is_absolute().then(|| profile.join(".winzshrc"))
+}
+
 fn load_rc(shell: &mut Shell) {
-    let home = shell.get("USERPROFILE");
-    if !home.is_empty() {
-        let path = Path::new(home).join(".winzshrc");
-        if let Err(e) = run_file(shell, &path, &Streams::default())
-            && e.kind() != io::ErrorKind::NotFound
-        {
-            eprintln!("winzsh: {}: {e}", path.display());
-        }
+    if let Some(path) = rc_path(shell.get("USERPROFILE"))
+        && let Err(e) = run_file(shell, &path, &Streams::default())
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        eprintln!("winzsh: {}: {e}", path.display());
     }
 }
 
@@ -144,4 +146,19 @@ fn main() {
         }
     };
     std::process::exit(status);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn automatic_rc_requires_an_absolute_profile() {
+        for profile in ["", ".", "..", "profile", r"C:profile", r"\profile"] {
+            assert_eq!(rc_path(profile), None, "{profile}");
+        }
+        for profile in [r"C:\My Profile", r"\\server\share\利用者"] {
+            assert_eq!(rc_path(profile), Some(Path::new(profile).join(".winzshrc")));
+        }
+    }
 }
