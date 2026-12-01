@@ -20,7 +20,7 @@ mod dirs;
 
 pub const BUILTINS: &[&str] = &[
     "alias", "cd", "clear", "dirs", "echo", "exit", "export", "ls", "popd", "pushd", "pwd",
-    "source", "unalias", "unset", "which",
+    "source", "unalias", "unset", "version", "which",
 ];
 
 // The command reader owns stdin in stdin-script mode. That default must
@@ -290,6 +290,12 @@ impl Shell {
                     Ok(()) => self.status,
                     Err(e) => report(err, name, e, 1),
                 });
+            }
+            "version" => {
+                if !args.is_empty() {
+                    return Ok(report(err, name, "usage: version", 2));
+                }
+                writeln!(out, "winzsh {}", env!("CARGO_PKG_VERSION"))?;
             }
             "clear" => {
                 if !args.is_empty() {

@@ -640,6 +640,24 @@ fn script_diagnostics_locate_the_failing_input_without_changing_execution() {
 }
 
 #[test]
+fn version_reports_the_package_version() {
+    let f = Fixture::new();
+    let output = f.run("which version && version > current.txt");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(text(&output.stdout), "version: builtin\n");
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        fs::read_to_string(f.root().join("current.txt")).unwrap(),
+        concat!("winzsh ", env!("CARGO_PKG_VERSION"), "\n")
+    );
+
+    let output = f.run("version extra");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(text(&output.stderr).contains("usage: version"));
+}
+
+#[test]
 fn clear_is_silent_on_redirected_output() {
     let f = Fixture::new();
     let output = f.run("clear && clear > file && clear | probe copy; which clear source");
