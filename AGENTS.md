@@ -1,5 +1,12 @@
 # winzsh の開発メモ
 
+## プルリクエスト
+
+- 変更は原則として `gh stack`（`github/gh-stack`）で stacked PR として提出する。レビューできる変更単位ごとに 1 ブランチ・1 PR とし、その変更に必要なテストとドキュメントは同じ PR に含める。
+- 新しいスタックは `gh stack init --base main <ブランチ>` で始める。続く変更は `gh stack add <ブランチ>` で積み、各 PR の base は直前のブランチにする。無関係な作業を同じスタックに積んだり、単独で完結する変更を無理に分割したりしない。
+- 検証後に `gh stack submit` で GitHub に提出する。既存の PR は下の段から順に `gh stack link <PR番号> <PR番号> ...` で登録し、`gh stack checkout <PR番号>` で手元に取り込める。base を手動でつなぐだけで済ませず、`gh stack view --short` でスタック URL と PR の順序を確認する。
+- ローカル作業のみ・push 禁止の明示指示がある場合は、その指示を優先し、GitHub への提出は行わない。
+
 ## 検証
 
 - Windows x64 で作業する。クローン後に [prek](https://prek.j178.dev/) を用意し、リポジトリのルートで `prek install` を一度実行する。
