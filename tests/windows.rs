@@ -321,6 +321,54 @@ fn ls_preserves_names_order_and_failures_across_operands() {
 }
 
 #[test]
+fn mkdir_creates_directories_relative_to_the_shell_cwd() {
+    let f = Fixture::new();
+    let output = f.run(r#"which mkdir && cd bin && mkdir -- "作業 用\" -logs"#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(text(&output.stdout).trim_end(), "mkdir: builtin");
+    assert!(output.stderr.is_empty());
+    assert!(f.root().join("bin/作業 用").is_dir());
+    assert!(f.root().join("bin/-logs").is_dir());
+
+    let output = f.run(r"mkdir bin missing\child later");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let err = text(&output.stderr);
+    assert!(err.contains("mkdir: bin:"));
+    assert!(err.contains(r"mkdir: missing\child:"));
+    assert!(!f.root().join("missing").exists());
+    assert!(f.root().join("later").is_dir());
+}
+
+#[test]
+fn mkdir_parents_accepts_existing_directories_but_not_files_or_empty_names() {
+    let f = Fixture::new();
+    let output = f.run(r"mkdir -p -- -data\sub && mkdir -p -- -data\sub");
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(f.root().join("-data/sub").is_dir());
+
+    let output = f.run(r#"mkdir -p "" local.exe local.exe\bad ok"#);
+    assert_eq!(output.status.code(), Some(1));
+    let err = text(&output.stderr);
+    assert!(err.contains("empty directory name"));
+    assert!(err.contains("mkdir: local.exe:"));
+    assert!(err.contains(r"mkdir: local.exe\bad:"));
+    assert!(f.root().join("ok").is_dir());
+}
+
+#[test]
+fn mkdir_requires_operands_and_rejects_unknown_options() {
+    let f = Fixture::new();
+    for script in ["mkdir", "mkdir -p", "mkdir --", "mkdir -x unused"] {
+        let output = f.run(script);
+        assert_eq!(output.status.code(), Some(2), "{script}: {output:?}");
+        assert!(text(&output.stderr).contains("usage: mkdir"));
+    }
+    assert!(!f.root().join("unused").exists());
+}
+
+#[test]
 fn state_does_not_leak_from_a_pipeline() {
     let f = Fixture::new();
     let output = f.run(r#"export MARK="日本 語"; alias hello='echo "${MARK}"'; hello; cd bin | probe copy; export MARK=changed | probe copy; probe env MARK; pwd"#);
