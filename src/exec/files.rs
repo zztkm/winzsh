@@ -178,6 +178,11 @@ pub(super) fn transfer(shell: &Shell, cmd: &str, args: &[String], err: &mut dyn 
             Err(e) if e.kind() == io::ErrorKind::NotFound => false,
             Err(e) => return Err(e),
         };
+        if !dir && (dest.ends_with(['/', '\\']) || dest.ends_with("/.") || dest.ends_with("\\.")) {
+            return Err(io::Error::other(
+                "expected an existing destination directory",
+            ));
+        }
         Ok((dst, dir))
     });
     let (dst, dir) = match dest_info {

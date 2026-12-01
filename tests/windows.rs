@@ -367,6 +367,8 @@ fn transfers_do_not_clobber_aliases_merge_directories_or_recurse_into_the_source
         "cp -r bin BIN",
         "mv bin bin",
         "cp a b missing",
+        r"mv a missing\",
+        r"cp a missing\.",
     ] {
         let output = f.run(script);
         assert_eq!(output.status.code(), Some(1), "{script}: {output:?}");
