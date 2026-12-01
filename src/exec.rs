@@ -16,9 +16,11 @@ use crate::{
     syntax::{self, Command, Condition, Redirect, Word},
 };
 
+mod dirs;
+
 pub const BUILTINS: &[&str] = &[
-    "alias", "cd", "clear", "echo", "exit", "export", "ls", "pwd", "source", "unalias", "unset",
-    "which",
+    "alias", "cd", "clear", "dirs", "echo", "exit", "export", "ls", "popd", "pushd", "pwd",
+    "source", "unalias", "unset", "which",
 ];
 
 // The command reader owns stdin in stdin-script mode. That default must
@@ -302,6 +304,7 @@ impl Shell {
                 [path] if !path.is_empty() => self.cwd = self.directory(path)?,
                 _ => return Ok(report(err, name, "usage: cd [directory]", 2)),
             },
+            "pushd" | "popd" | "dirs" => return self.directory_stack(name, args, out, err),
             "pwd" => {
                 if !args.is_empty() {
                     return Ok(report(err, name, "usage: pwd", 2));

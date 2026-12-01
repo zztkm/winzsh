@@ -381,6 +381,54 @@ fn unset_removes_names_from_shell_and_child_environment() {
 }
 
 #[test]
+fn directory_stack_follows_source_cd_and_isolates_pipeline_changes() {
+    let f = Fixture::new();
+    fs::write(f.root().join("nav"), r#"pushd "空白 日本語\""#).unwrap();
+    let output = f.run(r"source nav > NUL && pushd ..\bin > NUL && dirs -p; dirs -c | probe copy; pushd > NUL && probe argv test && cd .. && popd && popd > NUL && dirs");
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty());
+    let bin = f.root().join("bin");
+    let japanese = f.root().join("空白 日本語");
+    let lines: Vec<_> = text(&output.stdout).lines().collect();
+    assert_eq!(lines.len(), 7);
+    assert_eq!(Path::new(lines[0]), bin);
+    assert_eq!(Path::new(lines[1]), japanese);
+    assert_eq!(Path::new(lines[2]), f.root());
+    assert_eq!(Path::new(lines[3]), japanese);
+    assert_eq!(lines[4], "[test]");
+    assert_eq!(
+        lines[5],
+        format!("{} {}", bin.display(), f.root().display())
+    );
+    assert_eq!(Path::new(lines[6]), f.root());
+}
+
+#[test]
+fn directory_stack_validates_operands_and_can_be_cleared() {
+    let f = Fixture::new();
+    fs::create_dir(f.root().join("-work")).unwrap();
+    let output = f.run("pushd -- -work > NUL; pushd absent 2> errors || dirs -p; dirs -c; popd");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("directory stack is empty"));
+    let paths: Vec<_> = text(&output.stdout).lines().map(Path::new).collect();
+    assert_eq!(paths, [f.root().join("-work").as_path(), f.root()]);
+    assert!(
+        fs::read_to_string(f.root().join("-work/errors"))
+            .unwrap()
+            .contains("absent")
+    );
+    assert_eq!(f.run("pushd").status.code(), Some(1));
+    for bad in ["pushd ''", "pushd a b", "pushd -work", "popd +1", "dirs -x"] {
+        assert_eq!(f.run(bad).status.code(), Some(2), "{bad}");
+    }
+    let output = f.run("which pushd popd dirs");
+    assert_eq!(
+        text(&output.stdout),
+        "pushd: builtin\npopd: builtin\ndirs: builtin\n"
+    );
+}
+
+#[test]
 fn tilde_and_default_cd_use_home_or_userprofile() {
     let f = Fixture::new();
     let home = f.root().join("空白 日本語");
