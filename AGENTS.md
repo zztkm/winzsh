@@ -7,6 +7,11 @@
 - 検証後に `gh stack submit` で GitHub に提出する。既存の PR は下の段から順に `gh stack link <PR番号> <PR番号> ...` で登録し、`gh stack checkout <PR番号>` で手元に取り込める。base を手動でつなぐだけで済ませず、`gh stack view --short` でスタック URL と PR の順序を確認する。
 - ローカル作業のみ・push 禁止の明示指示がある場合は、その指示を優先し、GitHub への提出は行わない。
 
+## リリース
+
+- 正式版は、ユーザーが「正式版として公開して」と明示した場合にのみ公開する。「リリースして」だけでは正式版の許可と解釈せず、開発版の `-dev` を維持する。意図が不明なら公開前に確認する。
+- この許可なしに `-dev` を外したり、正式版のタグを作成・push したり、GitHub の Pre-release を正式版に変更したりしない。`main` へのマージ、ローカルの `cargo build --release`、端末へのインストールは正式版公開の許可ではない。
+
 ## 検証
 
 - Windows x64 で作業する。クローン後に [prek](https://prek.j178.dev/) を用意し、リポジトリのルートで `prek install` を一度実行する。
