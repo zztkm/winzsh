@@ -19,8 +19,8 @@ use crate::{
 mod dirs;
 
 pub const BUILTINS: &[&str] = &[
-    "alias", "cd", "clear", "dirs", "echo", "exit", "export", "ls", "popd", "pushd", "pwd",
-    "source", "unalias", "unset", "which",
+    "alias", "cd", "clear", "dirs", "echo", "exit", "export", "ls", "mkdir", "popd", "pushd",
+    "pwd", "source", "unalias", "unset", "which",
 ];
 
 // The command reader owns stdin in stdin-script mode. That default must
@@ -266,6 +266,46 @@ impl Shell {
         }
     }
 
+    fn mkdir(&self, mut args: &[String], err: &mut dyn Write) -> i32 {
+        const USAGE: &str = "usage: mkdir [-p] [--] DIR...";
+        let mut parents = false;
+        while let [option, rest @ ..] = args {
+            match option.as_str() {
+                "-p" => parents = true,
+                "--" => {
+                    args = rest;
+                    break;
+                }
+                flag if flag != "-" && flag.starts_with('-') => {
+                    return report(err, "mkdir", USAGE, 2);
+                }
+                _ => break,
+            }
+            args = rest;
+        }
+        if args.is_empty() {
+            return report(err, "mkdir", USAGE, 2);
+        }
+
+        let mut status = 0;
+        for dir in args {
+            if dir.is_empty() {
+                status = report(err, "mkdir", "empty directory name", 1);
+                continue;
+            }
+            let path = self.path(dir);
+            let result = if parents {
+                fs::create_dir_all(path)
+            } else {
+                fs::create_dir(path)
+            };
+            if let Err(e) = result {
+                status = report(err, "mkdir", format_args!("{dir}: {e}"), 1);
+            }
+        }
+        status
+    }
+
     fn builtin_inner(
         &mut self,
         name: &str,
@@ -308,6 +348,7 @@ impl Shell {
                 writeln!(out, "{}", self.cwd.display())?;
             }
             "echo" => writeln!(out, "{}", args.join(" "))?,
+            "mkdir" => return Ok(self.mkdir(args, err)),
             "ls" => {
                 let mut status = 0;
                 let paths: Vec<_> = if args.is_empty() {
