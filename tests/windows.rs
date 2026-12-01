@@ -336,6 +336,34 @@ fn pipes_are_concurrent_and_binary_and_redirects_compose() {
 }
 
 #[test]
+fn ls_preserves_names_order_and_failures_across_operands() {
+    let f = Fixture::new();
+    let entries = f.root().join("entries");
+    fs::create_dir(&entries).unwrap();
+    fs::write(entries.join("z file"), []).unwrap();
+    fs::create_dir(entries.join("a dir")).unwrap();
+    fs::write(entries.join("日本語"), []).unwrap();
+    let output = f.run(r#"ls entries absent "entries\z file" > result 2> errors"#);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty() && output.stderr.is_empty());
+    assert_eq!(
+        fs::read_to_string(f.root().join("result")).unwrap(),
+        format!(
+            "a dir\\\nz file\n日本語\n{}\n",
+            entries.join("z file").display()
+        )
+    );
+    assert!(
+        fs::read_to_string(f.root().join("errors"))
+            .unwrap()
+            .contains("absent")
+    );
+    let output = f.run("ls entries | probe copy");
+    assert!(output.status.success());
+    assert_eq!(text(&output.stdout), "a dir\\\nz file\n日本語\n");
+}
+
+#[test]
 fn state_does_not_leak_from_a_pipeline() {
     let f = Fixture::new();
     let output = f.run(r#"export MARK="日本 語"; alias hello='echo "${MARK}"'; hello; cd bin | probe copy; export MARK=changed | probe copy; probe env MARK; pwd"#);

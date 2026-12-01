@@ -2,7 +2,7 @@ use std::{
     collections::BTreeSet,
     fmt,
     fs::{self, File, OpenOptions},
-    io::{self, Write},
+    io::{self, BufWriter, Write},
     os::windows::io::OwnedHandle,
     path::Path,
     process::{Child, Stdio},
@@ -401,16 +401,19 @@ impl Shell {
 
 fn list(path: &Path, out: &mut dyn Write) -> io::Result<()> {
     if path.metadata()?.is_dir() {
-        let mut entries = fs::read_dir(path)?.collect::<io::Result<Vec<_>>>()?;
-        entries.sort_by_key(|e| e.file_name());
-        for entry in entries {
-            let suffix = if entry.file_type()?.is_dir() {
-                "\\"
-            } else {
-                ""
-            };
-            writeln!(out, "{}{suffix}", entry.file_name().to_string_lossy())?;
+        let mut entries = fs::read_dir(path)?
+            .map(|entry| {
+                let entry = entry?;
+                Ok((entry.file_name(), entry.file_type()?.is_dir()))
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let mut out = BufWriter::new(out);
+        for (name, directory) in entries {
+            let suffix = if directory { "\\" } else { "" };
+            writeln!(out, "{}{suffix}", name.to_string_lossy())?;
         }
+        out.flush()?;
     } else {
         writeln!(out, "{}", path.display())?;
     }
