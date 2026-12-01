@@ -23,6 +23,7 @@ use state::Shell;
 const VERSION_LINE: &str = concat!("winzsh ", env!("CARGO_PKG_VERSION"));
 
 enum Mode {
+    Filter(Vec<String>),
     Command(String),
     Script(OsString),
     Stdin { rc: bool },
@@ -38,6 +39,15 @@ fn mode() -> Result<Mode, &'static str> {
             Some("--no-rc") => rc = false,
             Some("-h" | "--help") => return Ok(Mode::Help),
             Some("--version") => return Ok(Mode::Version),
+            Some("--builtin-filter") => {
+                let args = args
+                    .map(|s| s.into_string().map_err(|_| "expected Unicode arguments"))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if !args.first().is_some_and(|name| exec::is_filter(name)) {
+                    return Err("expected a builtin filter name");
+                }
+                return Ok(Mode::Filter(args));
+            }
             Some("-c") => {
                 let command = args
                     .next()
@@ -104,9 +114,9 @@ fn rc_path(profile: &str) -> Option<PathBuf> {
     profile.is_absolute().then(|| profile.join(".winzshrc"))
 }
 
-fn load_rc(shell: &mut Shell) {
+fn load_rc(shell: &mut Shell, streams: &Streams) {
     if let Some(path) = rc_path(shell.get("USERPROFILE"))
-        && let Err(e) = run_file(shell, &path, &Streams::default())
+        && let Err(e) = run_file(shell, &path, streams)
         && e.kind() != io::ErrorKind::NotFound
     {
         eprintln!("winzsh: {e}");
@@ -115,13 +125,14 @@ fn load_rc(shell: &mut Shell) {
 
 fn interactive(shell: &mut Shell, rc: bool) -> io::Result<()> {
     let mut editor = console::Editor::new()?;
+    let streams = Streams::interactive();
     if rc {
-        load_rc(shell);
+        load_rc(shell, &streams);
     }
     while shell.exit.is_none() {
         match editor.read(shell)? {
             console::Read::Line(line) => {
-                shell.run_line(&line, &Streams::default(), None);
+                shell.run_line(&line, &streams, None);
             }
             console::Read::Interrupted => shell.status = 130,
             console::Read::Eof => break,
@@ -146,6 +157,7 @@ fn run() -> Result<i32, (i32, String)> {
     let streams = Streams::default();
     match mode {
         Mode::Help | Mode::Version => unreachable!(),
+        Mode::Filter(args) => return Ok(shell.builtin(&args, &streams)),
         Mode::Command(command) => run_reader(&mut shell, command.as_bytes(), &streams, "-c"),
         Mode::Script(script) => run_file(&mut shell, Path::new(&script), &streams),
         Mode::Stdin { rc } if console::is_attached() => interactive(&mut shell, rc),

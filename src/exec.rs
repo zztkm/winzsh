@@ -18,10 +18,16 @@ use crate::{
 
 mod dirs;
 mod files;
+mod filters;
+
+pub(crate) fn is_filter(name: &str) -> bool {
+    matches!(name, "cat" | "grep" | "head" | "tail")
+}
 
 pub const BUILTINS: &[&str] = &[
-    "alias", "cd", "clear", "cp", "dirs", "echo", "exit", "export", "ls", "mkdir", "mv", "popd",
-    "pushd", "pwd", "rm", "rmdir", "source", "touch", "unalias", "unset", "version", "which",
+    "alias", "cat", "cd", "clear", "cp", "dirs", "echo", "exit", "export", "grep", "head", "ls",
+    "mkdir", "mv", "popd", "pushd", "pwd", "rm", "rmdir", "source", "tail", "touch", "unalias",
+    "unset", "version", "which",
 ];
 
 // The command reader owns stdin in stdin-script mode. That default must
@@ -48,12 +54,22 @@ impl Input {
 // (and file offsets) unless they override a stream with a pipe or redirection.
 #[derive(Clone, Default)]
 pub struct Streams {
+    // The editor ignores Ctrl+C in the parent. Run filters in a copy of this
+    // executable so blocking console reads can still be interrupted by Windows.
+    foreground_filters: bool,
     input: Input,
     output: Option<Arc<File>>,
     error: Option<Arc<File>>,
 }
 
 impl Streams {
+    pub fn interactive() -> Self {
+        Self {
+            foreground_filters: true,
+            ..Self::default()
+        }
+    }
+
     pub fn for_stdin_script() -> Self {
         Self {
             input: Input::Null,
@@ -70,6 +86,14 @@ impl Streams {
 
     fn stderr(&self) -> Box<dyn Write + '_> {
         Self::writer(&self.error, io::stderr())
+    }
+
+    fn spawn(&self, mut child: std::process::Command) -> io::Result<Child> {
+        child
+            .stdin(self.input.stdio()?)
+            .stdout(Self::stdio(&self.output)?)
+            .stderr(Self::stdio(&self.error)?)
+            .spawn()
     }
 
     fn stdio(file: &Option<Arc<File>>) -> io::Result<Stdio> {
@@ -108,6 +132,25 @@ impl Running {
 fn report(err: &mut dyn Write, command: &str, error: impl std::fmt::Display, code: i32) -> i32 {
     let _ = writeln!(err, "winzsh: {command}: {error}");
     code
+}
+
+// Parse leading short flags, including grouped flags and the end marker.
+fn flags<'a>(mut args: &'a [String], allowed: &str) -> Option<(String, &'a [String])> {
+    let mut found = String::new();
+    while let [arg, rest @ ..] = args {
+        if arg == "--" {
+            return Some((found, rest));
+        }
+        let Some(value) = arg.strip_prefix('-').filter(|v| !v.is_empty()) else {
+            break;
+        };
+        if !value.chars().all(|c| allowed.contains(c)) {
+            return None;
+        }
+        found.push_str(value);
+        args = rest;
+    }
+    Some((found, args))
 }
 
 fn output_file(path: &Path, append: bool) -> io::Result<File> {
@@ -154,6 +197,17 @@ impl Shell {
             Err(e) => return Running::Done(report(&mut streams.stderr(), "alias", e, 1)),
         };
         let name = &args[0];
+        if streams.foreground_filters && is_filter(name) {
+            let child = std::env::current_exe().and_then(|exe| {
+                let mut child = self.external(&exe, &[])?;
+                child.arg("--builtin-filter").args(&args);
+                streams.spawn(child)
+            });
+            return match child {
+                Ok(child) => Running::Child(child),
+                Err(e) => Running::Done(report(&mut streams.stderr(), name, e, 126)),
+            };
+        }
         if BUILTINS.contains(&name.as_str()) {
             if isolated {
                 let mut shell = self.clone();
@@ -173,13 +227,10 @@ impl Shell {
                 127,
             ));
         };
-        match self.external(&path, &args[1..]).and_then(|mut child| {
-            child
-                .stdin(streams.input.stdio()?)
-                .stdout(Streams::stdio(&streams.output)?)
-                .stderr(Streams::stdio(&streams.error)?)
-                .spawn()
-        }) {
+        match self
+            .external(&path, &args[1..])
+            .and_then(|child| streams.spawn(child))
+        {
             Ok(child) => Running::Child(child),
             Err(e) => Running::Done(report(&mut streams.stderr(), name, e, 126)),
         }
@@ -252,7 +303,7 @@ impl Shell {
         Some(self.status)
     }
 
-    fn builtin(&mut self, args: &[String], streams: &Streams) -> i32 {
+    pub(crate) fn builtin(&mut self, args: &[String], streams: &Streams) -> i32 {
         let name = &args[0];
         let mut err = streams.stderr();
         let mut out = Streams::writer(&streams.output, io::stdout());
@@ -263,7 +314,7 @@ impl Shell {
                 Ok(status)
             }) {
             Ok(status) => status,
-            Err(e) => report(&mut err, name, e, 1),
+            Err(e) => report(&mut err, name, e, if name == "grep" { 2 } else { 1 }),
         }
     }
 
@@ -355,6 +406,9 @@ impl Shell {
                 writeln!(out, "{}", self.cwd.display())?;
             }
             "echo" => writeln!(out, "{}", args.join(" "))?,
+            "cat" | "grep" | "head" | "tail" => {
+                return Ok(filters::run(self, name, args, streams, out, err));
+            }
             "touch" | "rm" | "rmdir" => return Ok(files::maintain(self, name, args, err)),
             "cp" | "mv" => return Ok(files::transfer(self, name, args, err)),
             "mkdir" => return Ok(self.mkdir(args, err)),

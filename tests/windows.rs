@@ -881,6 +881,117 @@ fn clear_is_silent_on_redirected_output() {
 }
 
 #[test]
+fn daily_workflow_needs_no_path_entries() {
+    let f = Fixture::new();
+    let output = f.run(r#"unset PATH && which cat grep head tail && mkdir 作業 && cd 作業 && touch メモ && echo TODO: 確認 > メモ && echo 完了 >> メモ && cp メモ 控え && mv 控え 履歴 && cat 履歴 | grep TODO | head -n 1 && tail -n 1 履歴 && rm メモ 履歴 && cd .. && rmdir 作業"#);
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        text(&output.stdout),
+        "cat: builtin\ngrep: builtin\nhead: builtin\ntail: builtin\nTODO: 確認\n完了\n"
+    );
+    assert!(!f.root().join("作業").exists());
+}
+
+#[test]
+fn filters_keep_bytes_line_endings_and_unterminated_last_lines() {
+    let f = Fixture::new();
+    let input = b"A\xff\r\n\nb\0.c";
+    fs::write(f.root().join("-data"), input).unwrap();
+    fs::write(f.root().join("空白 日本語/末尾"), b"!").unwrap();
+    let output = f.run(r#"cat -- -data - "空白 日本語\末尾" < "空白 日本語\末尾""#);
+    assert_eq!(output.stdout, [input.as_slice(), b"!!"].concat());
+    assert_eq!(f.run("head -n 2 -- -data").stdout, b"A\xff\r\n\n");
+    assert_eq!(f.run("tail -n 1 -- -data").stdout, b"b\0.c");
+    for cmd in ["head", "tail"] {
+        assert_eq!(f.run(&format!("{cmd} -- -data")).stdout, input);
+        assert!(f.run(&format!("{cmd} -n 0 -- -data")).stdout.is_empty());
+        for args in [
+            "-n",
+            "-n -1",
+            "-n 2x",
+            "-n 99999999999999999999999999999",
+            "one two",
+        ] {
+            assert_eq!(f.run(&format!("{cmd} {args}")).status.code(), Some(2));
+        }
+    }
+    let output = f.run("grep -Fin .C -data");
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"3:b\0.c");
+    let output = f.run("grep -v -- . -data");
+    assert_eq!(output.stdout, b"A\xff\r\n\n");
+    assert_eq!(f.run("grep -n '' --not-a-file").status.code(), Some(2));
+    let output = f.run("grep -n -- '' -data - < -data");
+    assert_eq!(
+        output.stdout,
+        b"-data:1:A\xff\r\n-data:2:\n-data:3:b\0.c-:1:A\xff\r\n-:2:\n-:3:b\0.c"
+    );
+    assert_eq!(f.run("grep nope -data").status.code(), Some(1));
+    let output = f.run("grep b missing -data");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(text(&output.stderr).contains("missing"));
+    assert_eq!(output.stdout, b"-data:b\0.c");
+}
+
+#[test]
+fn filters_honor_stdin_ownership_and_stop_on_a_short_consumer() {
+    let f = Fixture::new();
+    fs::write(f.root().join("script"), "cat\necho ok\n").unwrap();
+    let output = f
+        .command()
+        .stdin(fs::File::open(f.root().join("script")).unwrap())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"ok\n");
+
+    fs::write(f.root().join("data"), b"match\r\n".repeat(32768)).unwrap();
+    let output = f
+        .command()
+        .args(["-c", "cat | grep match | head -n 1"])
+        .stdin(fs::File::open(f.root().join("data")).unwrap())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"match\r\n");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn head_leaves_shared_file_input_positioned_at_the_next_line() {
+    let f = Fixture::new();
+    fs::write(f.root().join("script"), "head -n 1\ncat\n").unwrap();
+    fs::write(f.root().join("data"), b"one\r\ntwo\nthree").unwrap();
+    let source = f.run("source script < data");
+    let inherit = f
+        .command()
+        .arg("script")
+        .stdin(fs::File::open(f.root().join("data")).unwrap())
+        .output()
+        .unwrap();
+    for output in [source, inherit] {
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"one\r\ntwo\nthree");
+    }
+}
+
+#[test]
+fn a_filter_rejects_appending_to_a_hard_link_of_its_input() {
+    let f = Fixture::new();
+    fs::write(f.root().join("data"), b"once\n").unwrap();
+    fs::hard_link(f.root().join("data"), f.root().join("alias")).unwrap();
+    // A bounded filter exercises the common check without risking an infinite
+    // self-copy should the guard ever regress.
+    for input in ["data", "< data"] {
+        let output = f.run(&format!("head -n 1 {input} >> alias"));
+        assert_eq!(output.status.code(), Some(1));
+        assert!(text(&output.stderr).contains("also the output"));
+    }
+    assert_eq!(fs::read(f.root().join("data")).unwrap(), b"once\n");
+}
+
+#[test]
 fn stdin_script_owns_its_input_including_inside_source() {
     let f = Fixture::new();
     fs::write(f.root().join("nested"), "probe copy > stolen").unwrap();

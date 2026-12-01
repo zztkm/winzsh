@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{Shell, report};
+use super::{Shell, flags, report};
 
 mod maintenance;
 pub(super) use maintenance::maintain;
@@ -34,25 +34,6 @@ fn operand(shell: &Shell, value: &str) -> io::Result<PathBuf> {
     } else {
         Ok(shell.path(value))
     }
-}
-
-// Parse leading short flags, including grouped flags and the end marker.
-fn flags<'a>(mut args: &'a [String], allowed: &str) -> Option<(String, &'a [String])> {
-    let mut found = String::new();
-    while let [arg, rest @ ..] = args {
-        if arg == "--" {
-            return Some((found, rest));
-        }
-        let Some(value) = arg.strip_prefix('-').filter(|v| !v.is_empty()) else {
-            break;
-        };
-        if !value.chars().all(|c| allowed.contains(c)) {
-            return None;
-        }
-        found.push_str(value);
-        args = rest;
-    }
-    Some((found, args))
 }
 
 #[link(name = "kernel32")]
