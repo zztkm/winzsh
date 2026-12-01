@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ['**']
 
 permissions:
   contents: read
@@ -32,3 +33,33 @@ jobs:
 
       - name: Test
         run: cargo test --locked --all-targets
+
+  release:
+    name: Publish Windows x64 release
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    needs: windows
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build release binary
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc
+
+      - name: Package distribution
+        shell: pwsh
+        run: Compress-Archive -LiteralPath target/x86_64-pc-windows-msvc/release/winzsh.exe, README.md, LICENSE -DestinationPath winzsh-windows-x64.zip
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $flags = @('--verify-tag', '--generate-notes')
+          if ($env:GITHUB_REF_NAME -clike '*-dev') {
+            $flags += '--prerelease'
+          }
+          gh release create @flags -- $env:GITHUB_REF_NAME winzsh-windows-x64.zip
