@@ -10,6 +10,12 @@ Windows のパスとネイティブコマンドをそのまま扱える、Window
 
 winzsh は [CalVer](https://calver.org/) の `YYYY.MM.MICRO` 形式を使います。`YYYY.MM` はリリース年月（UTC）で、月はゼロ埋めしません。`MICRO` は毎月 `0` から始まるリリース番号です。開発版には `-dev` を付けます。たとえば、最初の開発版は `2026.11.0-dev`、その正式版は `2026.11.0`、同じ月の次の正式版は `2026.11.1` です。
 
+## 配布とリリース
+
+[GitHub Releases](https://github.com/zztkm/winzsh/releases) から `winzsh-windows-x64.zip` をダウンロードし、展開して `winzsh.exe` を起動できます。
+
+リリースするには、バージョンを更新したコミットにタグを付け、そのタグを push します（例: `git tag v2026.11.0` → `git push origin v2026.11.0`）。タグのコミットで Windows CI が成功すると、リリースビルドの `winzsh.exe`、README、LICENSE を ZIP にまとめ、そのタグの GitHub Release に添付して公開します。`-dev` で終わるタグは Pre-release として公開します。PR や `main` への通常の push では公開しません。
+
 ## ビルドと起動
 
 Windows x64 に rustup と MSVC のビルド環境を用意してください。リポジトリのルートで次のコマンドを実行すると、rustup が `rust-toolchain.toml` で指定した Rust を使用します。
