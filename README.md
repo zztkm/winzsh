@@ -16,7 +16,13 @@ winzsh は [CalVer](https://calver.org/) の `YYYY.MM.MICRO` 形式を使いま�
 
 [GitHub Releases](https://github.com/zztkm/winzsh/releases) から `winzsh-windows-x64.zip` をダウンロードし、展開して `winzsh.exe` を起動できます。
 
-リリースするには、`Cargo.toml` のバージョンと一致するタグ（例: `v2026.12.0-dev.1`）を、そのバージョンのコミットに付けて push します。Windows CI が成功すると、`winzsh.exe`、README、LICENSE を ZIP にまとめて GitHub Release に添付します。`-dev` と `-dev.N` はどちらも Pre-release です。接尾辞のないタグは正式版公開の明示的な指示がある場合にのみ使います。規則外のタグやバージョンの不一致では公開しません。PR や `main` への通常の push でも公開しません。
+プレリリースも正式版も、次の順序で公開します。
+
+1. `Cargo.toml` と `Cargo.lock` のバージョンを更新する PR を `main` にマージします。未マージの PR の先端にはタグを付けません。
+2. `git fetch origin main` でマージ結果を取得し、`origin/main` 上のリリース対象コミットで `Cargo.toml` のバージョンを確認します。
+3. そのコミットにバージョンと一致するタグ（例: `v2026.12.0-dev.1`）を付け、そのタグを push します。
+
+タグの Windows CI が成功すると、`winzsh.exe`、README、LICENSE を ZIP にまとめて GitHub Release に添付します。`-dev` と `-dev.N` はどちらも Pre-release です。接尾辞のないタグは正式版公開の明示的な指示がある場合にのみ使います。規則外のタグやバージョンの不一致では公開しません。PR や `main` への通常の push でも公開しません。
 
 ## ビルドと起動
 
