@@ -19,6 +19,7 @@ winzsh のプロンプトとスクリプトでは同じ構文を使います。b
 | `which COMMAND...` | コマンド名の解決先を確認 |
 | `echo [ARG...]` | 引数を表示 |
 | `alias [NAME=VALUE...]` | エイリアスを確認・設定 |
+| `unalias [--] NAME...` / `unalias -a` | 指定したエイリアス（`-a` なら全件）を解除。未定義名はエラーとして報告し、他の名前の解除は続ける |
 | `export [NAME=VALUE...]` | 環境変数を確認・設定 |
 | `unset [--] [NAME...]` | 環境変数を空にするのではなく削除する。大小文字は区別せず、未定義名は無視。例: `unset PROMPT_COMMAND` で動的プロンプトを無効化 |
 | `source FILE` | UTF-8 のファイルを現在のシェルで実行。例: `source "$USERPROFILE\.winzshrc"` で設定を再読み込み |

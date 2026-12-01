@@ -332,6 +332,35 @@ fn state_does_not_leak_from_a_pipeline() {
 }
 
 #[test]
+fn unalias_restores_command_lookup_and_reports_missing_names() {
+    let f = Fixture::new();
+    fs::write(f.root().join("remove"), "unalias missing probe -other").unwrap();
+    let output = f.run("alias 'probe=echo shadow' '-other=echo dash'; unalias -a | .\\local.exe copy; probe; source remove 2> errors || which probe; probe exit 19");
+    assert_eq!(output.status.code(), Some(19), "{output:?}");
+    assert!(output.stderr.is_empty());
+    let mut lines = text(&output.stdout).lines();
+    assert_eq!(lines.next(), Some("shadow"));
+    assert_eq!(
+        Path::new(lines.next().unwrap()),
+        f.root().join("bin/probe.EXE")
+    );
+    assert_eq!(lines.next(), None);
+    assert_eq!(
+        fs::read_to_string(f.root().join("errors")).unwrap(),
+        "winzsh: unalias: missing: not defined\n"
+    );
+
+    let output =
+        f.run("alias -a=echo foo=echo; unalias -- -a; alias; unalias -a; alias; which unalias");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(text(&output.stdout), "foo=echo\nunalias: builtin\n");
+    for bad in ["unalias", "unalias --", "unalias -a foo", "unalias -x"] {
+        assert_eq!(f.run(bad).status.code(), Some(2));
+    }
+    assert_eq!(f.run("unalias nope").status.code(), Some(1));
+}
+
+#[test]
 fn unset_removes_names_from_shell_and_child_environment() {
     let f = Fixture::new();
     fs::write(f.root().join("remove"), "unset -- -flag MiXeD missing").unwrap();

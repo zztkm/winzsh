@@ -17,7 +17,8 @@ use crate::{
 };
 
 pub const BUILTINS: &[&str] = &[
-    "alias", "cd", "clear", "echo", "exit", "export", "ls", "pwd", "source", "unset", "which",
+    "alias", "cd", "clear", "echo", "exit", "export", "ls", "pwd", "source", "unalias", "unset",
+    "which",
 ];
 
 // The command reader owns stdin in stdin-script mode. That default must
@@ -336,6 +337,31 @@ impl Shell {
                         writeln!(out, "{}", path.display())?;
                     } else {
                         status = report(err, arg, "command not found", 1);
+                    }
+                }
+                return Ok(status);
+            }
+            "unalias" => {
+                if matches!(args, [all] if all == "-a") {
+                    self.aliases.clear();
+                    return Ok(0);
+                }
+                let names = match args.split_first() {
+                    Some((end, rest)) if end == "--" && !rest.is_empty() => rest,
+                    Some((first, _)) if !first.starts_with('-') => args,
+                    _ => {
+                        return Ok(report(
+                            err,
+                            name,
+                            "usage: unalias [--] NAME... | unalias -a",
+                            2,
+                        ));
+                    }
+                };
+                let mut status = 0;
+                for key in names {
+                    if self.aliases.remove(key).is_none() {
+                        status = report(err, name, format_args!("{key}: not defined"), 1);
                     }
                 }
                 return Ok(status);
