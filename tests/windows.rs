@@ -474,6 +474,45 @@ fn source_reports_usage_read_and_recursion_errors() {
 }
 
 #[test]
+fn script_diagnostics_locate_the_failing_input_without_changing_execution() {
+    let f = Fixture::new();
+    let inner = f.root().join("空白 日本語").join("inner.wz");
+    fs::write(&inner, "\u{feff}echo before\r\n# comment\r\necho 'bad\r\n").unwrap();
+    fs::write(f.root().join("outer"), r#"source "空白 日本語\inner.wz""#).unwrap();
+    let output = f.run("source outer 2> diagnostic");
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(text(&output.stdout), "before\n");
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        fs::read_to_string(f.root().join("diagnostic")).unwrap(),
+        format!("winzsh: {}:3: syntax: unclosed quote\n", inner.display())
+    );
+
+    let output = f.run("echo before\necho \"\necho after");
+    assert!(output.status.success());
+    assert_eq!(text(&output.stdout), "before\nafter\n");
+    assert_eq!(
+        text(&output.stderr),
+        "winzsh: -c:2: syntax: unclosed quote\n"
+    );
+
+    let bad = f.root().join("bad.wz");
+    fs::write(&bad, b"# ok\n\xff\necho not-run").unwrap();
+    let output = f.command().arg(&bad).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(text(&output.stderr).starts_with(&format!("winzsh: {}:2: ", bad.display())));
+
+    let output = f
+        .command()
+        .stdin(fs::File::open(bad).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).starts_with("winzsh: <stdin>:2: "));
+}
+
+#[test]
 fn clear_is_silent_on_redirected_output() {
     let f = Fixture::new();
     let output = f.run("clear && clear > file && clear | probe copy; which clear source");

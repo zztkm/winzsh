@@ -59,16 +59,22 @@ fn mode() -> Result<Mode, &'static str> {
     Ok(Mode::Stdin { rc })
 }
 
-fn run_reader(shell: &mut Shell, reader: impl BufRead, streams: &Streams) -> io::Result<()> {
+fn run_reader(
+    shell: &mut Shell,
+    reader: impl BufRead,
+    streams: &Streams,
+    source: impl std::fmt::Display,
+) -> io::Result<()> {
     let mut status = 0;
     for (index, line) in reader.lines().enumerate() {
-        let line = line?;
+        let number = index + 1;
+        let line = line.map_err(|e| io::Error::new(e.kind(), format!("{source}:{number}: {e}")))?;
         let line = if index == 0 {
             line.trim_start_matches('\u{feff}')
         } else {
             &line
         };
-        if let Some(code) = shell.run_line(line, streams) {
+        if let Some(code) = shell.run_line(line, streams, Some(format_args!("{source}:{number}"))) {
             status = code;
         }
         if shell.exit.is_some() {
@@ -80,7 +86,9 @@ fn run_reader(shell: &mut Shell, reader: impl BufRead, streams: &Streams) -> io:
 }
 
 fn run_file(shell: &mut Shell, path: &Path, streams: &Streams) -> io::Result<()> {
-    run_reader(shell, BufReader::new(File::open(path)?), streams)
+    let file = File::open(path)
+        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+    run_reader(shell, BufReader::new(file), streams, path.display())
 }
 
 fn rc_path(profile: &str) -> Option<PathBuf> {
@@ -93,7 +101,7 @@ fn load_rc(shell: &mut Shell) {
         && let Err(e) = run_file(shell, &path, &Streams::default())
         && e.kind() != io::ErrorKind::NotFound
     {
-        eprintln!("winzsh: {}: {e}", path.display());
+        eprintln!("winzsh: {e}");
     }
 }
 
@@ -105,7 +113,7 @@ fn interactive(shell: &mut Shell, rc: bool) -> io::Result<()> {
     while shell.exit.is_none() {
         match editor.read(shell)? {
             console::Read::Line(line) => {
-                shell.run_line(&line, &Streams::default());
+                shell.run_line(&line, &Streams::default(), None);
             }
             console::Read::Interrupted => shell.status = 130,
             console::Read::Eof => break,
@@ -126,12 +134,15 @@ fn run() -> Result<i32, (i32, String)> {
     let streams = Streams::default();
     match mode {
         Mode::Help => unreachable!(),
-        Mode::Command(command) => run_reader(&mut shell, command.as_bytes(), &streams),
+        Mode::Command(command) => run_reader(&mut shell, command.as_bytes(), &streams, "-c"),
         Mode::Script(script) => run_file(&mut shell, Path::new(&script), &streams),
         Mode::Stdin { rc } if console::is_attached() => interactive(&mut shell, rc),
-        Mode::Stdin { .. } => {
-            run_reader(&mut shell, io::stdin().lock(), &Streams::for_stdin_script())
-        }
+        Mode::Stdin { .. } => run_reader(
+            &mut shell,
+            io::stdin().lock(),
+            &Streams::for_stdin_script(),
+            "<stdin>",
+        ),
     }
     .map_err(|e| (1, e.to_string()))?;
     Ok(shell.exit.unwrap_or(shell.status))

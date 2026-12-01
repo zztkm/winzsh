@@ -1,5 +1,6 @@
 use std::{
     collections::BTreeSet,
+    fmt,
     fs::{self, File, OpenOptions},
     io::{self, Write},
     os::windows::io::OwnedHandle,
@@ -207,11 +208,22 @@ impl Shell {
     }
 
     // Blank and comment-only lines do not supply a script exit status.
-    pub fn run_line(&mut self, line: &str, streams: &Streams) -> Option<i32> {
+    pub fn run_line(
+        &mut self,
+        line: &str,
+        streams: &Streams,
+        location: Option<fmt::Arguments<'_>>,
+    ) -> Option<i32> {
         let program = match syntax::parse(line) {
             Ok(program) => program,
             Err(e) => {
-                self.status = report(&mut streams.stderr(), "syntax", e, 2);
+                let label = location.map(|at| format!("{at}: syntax"));
+                self.status = report(
+                    &mut streams.stderr(),
+                    label.as_deref().unwrap_or("syntax"),
+                    e,
+                    2,
+                );
                 return Some(self.status);
             }
         };
@@ -273,7 +285,7 @@ impl Shell {
                 self.source_depth -= 1;
                 return Ok(match result {
                     Ok(()) => self.status,
-                    Err(e) => report(err, name, format_args!("{}: {e}", path.display()), 1),
+                    Err(e) => report(err, name, e, 1),
                 });
             }
             "clear" => {
