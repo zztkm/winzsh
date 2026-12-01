@@ -1,12 +1,42 @@
 use std::{
     io::{self, Write},
     mem,
+    path::PathBuf,
 };
 
 use super::report;
 use crate::state::{Shell, ensure_directory};
 
 impl Shell {
+    fn change_directory(&mut self, next: PathBuf) {
+        self.previous_dir = Some(mem::replace(&mut self.cwd, next));
+    }
+
+    pub(super) fn cd(
+        &mut self,
+        args: &[String],
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> io::Result<i32> {
+        let (next, print) = match args {
+            [] if !self.home().is_empty() => (self.directory(self.home())?, false),
+            [arg] if arg == "-" => {
+                let Some(previous) = &self.previous_dir else {
+                    return Ok(report(err, "cd", "no previous directory", 1));
+                };
+                ensure_directory(previous)?;
+                (previous.clone(), true)
+            }
+            [path] if !path.is_empty() => (self.directory(path)?, false),
+            _ => return Ok(report(err, "cd", "usage: cd [directory|-]", 2)),
+        };
+        self.change_directory(next);
+        if print {
+            writeln!(out, "{}", self.cwd.display())?;
+        }
+        Ok(0)
+    }
+
     pub(super) fn directory_stack(
         &mut self,
         name: &str,
@@ -30,7 +60,8 @@ impl Shell {
                         1,
                     ));
                 }
-                mem::swap(&mut self.cwd, saved);
+                let next = mem::replace(saved, self.cwd.clone());
+                self.change_directory(next);
                 if name == "popd" {
                     self.saved_dirs.pop();
                 }
@@ -45,7 +76,8 @@ impl Shell {
                     Ok(dir) => dir,
                     Err(e) => return Ok(report(err, name, format_args!("{path}: {e}"), 1)),
                 };
-                self.saved_dirs.push(mem::replace(&mut self.cwd, next));
+                self.saved_dirs.push(self.cwd.clone());
+                self.change_directory(next);
             }
             ("dirs", []) => {}
             ("dirs", [arg]) if arg == "-p" => separator = "\n",
@@ -70,6 +102,25 @@ impl Shell {
 mod tests {
     use super::*;
     use crate::test_support::Temp;
+
+    #[test]
+    fn cd_previous_can_retry_after_a_directory_is_restored() {
+        let dir = Temp::new();
+        let gone = dir.0.join("gone");
+        let mut shell = Shell::new().unwrap();
+        shell.cwd.clone_from(&dir.0);
+        shell.previous_dir = Some(gone.clone());
+        let args = ["-".to_owned()];
+        let mut out = Vec::new();
+        assert!(shell.cd(&args, &mut out, &mut Vec::new()).is_err());
+        assert!(out.is_empty());
+        assert_eq!(shell.cwd, dir.0);
+
+        std::fs::create_dir(&gone).unwrap();
+        assert_eq!(shell.cd(&args, &mut out, &mut Vec::new()).unwrap(), 0);
+        assert_eq!(shell.cwd, gone);
+        assert_eq!(shell.previous_dir.as_ref(), Some(&dir.0));
+    }
 
     #[test]
     fn failed_return_to_a_removed_directory_keeps_the_stack() {

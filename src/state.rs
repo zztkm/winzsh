@@ -55,6 +55,7 @@ fn strip_home_prefix<'a>(cwd: &'a Path, home: &Path) -> Option<&'a Path> {
 #[derive(Clone)]
 pub struct Shell {
     pub cwd: PathBuf,
+    pub previous_dir: Option<PathBuf>,
     // Only saved entries; cwd is always the live top, even after ordinary cd.
     pub saved_dirs: Vec<PathBuf>,
     pub env: BTreeMap<String, String>,
@@ -68,6 +69,7 @@ impl Shell {
     pub fn new() -> io::Result<Self> {
         Ok(Self {
             cwd: env::current_dir()?,
+            previous_dir: None,
             saved_dirs: Vec::new(),
             env: env::vars_os()
                 .filter_map(|(k, v)| {

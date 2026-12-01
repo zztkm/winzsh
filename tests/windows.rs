@@ -429,6 +429,51 @@ fn directory_stack_validates_operands_and_can_be_cleared() {
 }
 
 #[test]
+fn cd_previous_toggles_and_is_local_to_the_shell() {
+    let f = Fixture::new();
+    fs::write(f.root().join("enter"), r#"cd "空白 日本語\""#).unwrap();
+    let output = f.run("source enter && cd - | probe copy && pwd && cd - && cd - && pwd");
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty());
+    let dir = f.root().join("空白 日本語");
+    let paths: Vec<_> = text(&output.stdout).lines().map(Path::new).collect();
+    assert_eq!(paths, [f.root(), &dir, f.root(), &dir, &dir]);
+}
+
+#[test]
+fn cd_previous_requires_a_successful_move() {
+    let f = Fixture::new();
+    fs::create_dir(f.root().join("-")).unwrap();
+    let output = f.run("cd -");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(text(&output.stderr).contains("cd: no previous directory"));
+
+    let output = f.run(r"cd .\- && cd missing || cd -");
+    assert!(output.status.success(), "{output:?}");
+    assert!(!output.stderr.is_empty());
+    assert_eq!(Path::new(text(&output.stdout).trim_end()), f.root());
+    assert_eq!(f.run("cd - extra").status.code(), Some(2));
+}
+
+#[test]
+fn cd_previous_tracks_stack_moves_without_consuming_stack_entries() {
+    let f = Fixture::new();
+    let output = f.run(r#"pushd bin > NUL && cd - && cd "空白 日本語" && pushd > NUL && cd - && cd ..\bin && popd > NUL && dirs -c && cd -"#);
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty());
+    let paths: Vec<_> = text(&output.stdout).lines().map(Path::new).collect();
+    assert_eq!(
+        paths,
+        [
+            f.root(),
+            &f.root().join("空白 日本語"),
+            &f.root().join("bin")
+        ]
+    );
+}
+
+#[test]
 fn tilde_and_default_cd_use_home_or_userprofile() {
     let f = Fixture::new();
     let home = f.root().join("空白 日本語");
@@ -437,13 +482,13 @@ fn tilde_and_default_cd_use_home_or_userprofile() {
         .env("HOME", &home)
         .args([
             "-c",
-            r"cd ~ && pwd && cd .. && cd && pwd && echo ok > ~\output.txt",
+            r"cd ~ && pwd && cd .. && cd && pwd && echo ok > ~\output.txt && cd -",
         ])
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     let paths: Vec<_> = text(&output.stdout).lines().map(Path::new).collect();
-    assert_eq!(paths, [home.as_path(), home.as_path()]);
+    assert_eq!(paths, [home.as_path(), home.as_path(), f.root()]);
     assert_eq!(fs::read_to_string(home.join("output.txt")).unwrap(), "ok\n");
 
     let output = f

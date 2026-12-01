@@ -299,11 +299,7 @@ impl Shell {
                     console::clear()?;
                 }
             }
-            "cd" => match args {
-                [] if !self.home().is_empty() => self.cwd = self.directory(self.home())?,
-                [path] if !path.is_empty() => self.cwd = self.directory(path)?,
-                _ => return Ok(report(err, name, "usage: cd [directory]", 2)),
-            },
+            "cd" => return self.cd(args, out, err),
             "pushd" | "popd" | "dirs" => return self.directory_stack(name, args, out, err),
             "pwd" => {
                 if !args.is_empty() {
