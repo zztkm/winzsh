@@ -39,6 +39,7 @@ cd ~
 
 | 目的 | コマンド |
 | --- | --- |
+| バージョンを確認する | `.\winzsh.exe --version`（winzsh のプロンプトでは `version`） |
 | 起動設定を読み込まずに試す | `.\winzsh.exe --no-rc` |
 | コマンドを一つ実行して終了する | `.\winzsh.exe -c "pwd"` |
 | UTF-8 のスクリプトを実行する | `.\winzsh.exe .\example.wz` |

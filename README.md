@@ -34,6 +34,7 @@ target\release\winzsh.exe
 ```
 
 - `winzsh` — 標準入力・標準出力の両方がコンソールなら対話モード。それ以外は標準入力からコマンドを読む。
+- `winzsh --version` — バージョンを表示して終了。winzsh のプロンプトでは `version` で同じ表示を確認できます。
 - `winzsh --no-rc` — 起動設定を読まずに起動。
 - `winzsh -c "pwd"` — 渡されたコマンドを実行。
 - `winzsh .\example.wz` — UTF-8 のスクリプトを実行。拡張子は自由です。

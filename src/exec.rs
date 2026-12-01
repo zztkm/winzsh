@@ -11,7 +11,7 @@ use std::{
 };
 
 use crate::{
-    console, run_file,
+    VERSION_LINE, console, run_file,
     state::Shell,
     syntax::{self, Command, Condition, Redirect, Word},
 };
@@ -295,7 +295,7 @@ impl Shell {
                 if !args.is_empty() {
                     return Ok(report(err, name, "usage: version", 2));
                 }
-                writeln!(out, "winzsh {}", env!("CARGO_PKG_VERSION"))?;
+                writeln!(out, "{VERSION_LINE}")?;
             }
             "clear" => {
                 if !args.is_empty() {

@@ -646,10 +646,16 @@ fn version_reports_the_package_version() {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(text(&output.stdout), "version: builtin\n");
     assert!(output.stderr.is_empty());
+    let expected = concat!("winzsh ", env!("CARGO_PKG_VERSION"), "\n");
     assert_eq!(
         fs::read_to_string(f.root().join("current.txt")).unwrap(),
-        concat!("winzsh ", env!("CARGO_PKG_VERSION"), "\n")
+        expected
     );
+
+    let output = f.command().arg("--version").output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(text(&output.stdout), expected);
+    assert!(output.stderr.is_empty());
 
     let output = f.run("version extra");
     assert_eq!(output.status.code(), Some(2));

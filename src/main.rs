@@ -20,11 +20,14 @@ use std::{
 use exec::Streams;
 use state::Shell;
 
+const VERSION_LINE: &str = concat!("winzsh ", env!("CARGO_PKG_VERSION"));
+
 enum Mode {
     Command(String),
     Script(OsString),
     Stdin { rc: bool },
     Help,
+    Version,
 }
 
 fn mode() -> Result<Mode, &'static str> {
@@ -34,6 +37,7 @@ fn mode() -> Result<Mode, &'static str> {
         match arg.to_str() {
             Some("--no-rc") => rc = false,
             Some("-h" | "--help") => return Ok(Mode::Help),
+            Some("--version") => return Ok(Mode::Version),
             Some("-c") => {
                 let command = args
                     .next()
@@ -130,14 +134,18 @@ fn run() -> Result<i32, (i32, String)> {
     let mode = mode().map_err(|e| (2, e.into()))?;
     if matches!(mode, Mode::Help) {
         println!(
-            "Usage: winzsh [--no-rc] [-c COMMAND | SCRIPT]\nCommands are read from stdin if no command or script is given."
+            "Usage: winzsh [--no-rc] [-c COMMAND | SCRIPT]\n       winzsh --version\nCommands are read from stdin if no command or script is given."
         );
+        return Ok(0);
+    }
+    if matches!(mode, Mode::Version) {
+        println!("{VERSION_LINE}");
         return Ok(0);
     }
     let mut shell = Shell::new().map_err(|e| (1, e.to_string()))?;
     let streams = Streams::default();
     match mode {
-        Mode::Help => unreachable!(),
+        Mode::Help | Mode::Version => unreachable!(),
         Mode::Command(command) => run_reader(&mut shell, command.as_bytes(), &streams, "-c"),
         Mode::Script(script) => run_file(&mut shell, Path::new(&script), &streams),
         Mode::Stdin { rc } if console::is_attached() => interactive(&mut shell, rc),
