@@ -344,13 +344,14 @@ impl Editor {
         let mut draft = String::new();
         let mut completion: Option<Completion> = None;
         let mut high_surrogate = None;
-        let mut view = InputView::new(&prompt)?;
+        let mut view = InputView::new(&prompt, &self.screen)?;
         let mut glyphs = view.glyphs(&line)?;
-        view.redraw(&self.screen, &line, &glyphs, cursor)?;
+        view.redraw(&line, &glyphs, cursor)?;
         loop {
             let event = self.event()?;
             if event.kind == WINDOW_BUFFER_SIZE_EVENT {
-                view.redraw(&self.screen, &line, &glyphs, cursor)?;
+                glyphs = view.resize(&line)?;
+                view.redraw(&line, &glyphs, cursor)?;
                 continue;
             }
             if event.kind != KEY_EVENT {
@@ -373,16 +374,16 @@ impl Editor {
             }
             match key.virtual_key {
                 _ if (key.virtual_key == 0x43 && ctrl) || key.unit == 3 => {
-                    view.finish(&self.screen, &line, "^C")?;
+                    view.finish(&line, "^C")?;
                     return Ok(Read::Interrupted);
                 }
                 0x44 | 0x5a if ctrl && line.is_empty() => {
-                    view.finish(&self.screen, "", "")?;
+                    view.finish("", "")?;
                     return Ok(Read::Eof);
                 }
                 0x0d => {
                     // Enter
-                    view.finish(&self.screen, &line, "")?;
+                    view.finish(&line, "")?;
                     if !line.trim().is_empty() && self.history.last() != Some(&line) {
                         self.history.push(line.clone());
                     }
@@ -458,7 +459,7 @@ impl Editor {
             }
             glyphs = view.glyphs(&line)?;
             cursor = glyphs.shift(cursor, 0);
-            view.redraw(&self.screen, &line, &glyphs, cursor)?;
+            view.redraw(&line, &glyphs, cursor)?;
         }
     }
 }

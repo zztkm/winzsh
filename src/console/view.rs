@@ -10,6 +10,7 @@ use std::io;
 // live cursor, not an absolute Y saved before the window scrolled.
 pub(super) struct InputView<'a> {
     prompt: &'a Prompt,
+    screen: &'a Screen,
     prompt_glyphs: Glyphs,
     widths: Widths,
     first: usize,
@@ -20,11 +21,12 @@ pub(super) struct InputView<'a> {
 }
 
 impl<'a> InputView<'a> {
-    pub fn new(prompt: &'a Prompt) -> io::Result<Self> {
+    pub fn new(prompt: &'a Prompt, screen: &'a Screen) -> io::Result<Self> {
         let mut widths = Widths::default();
         Ok(Self {
             prompt,
-            prompt_glyphs: Glyphs::new(&prompt.text, |g| widths.measure(g))?,
+            screen,
+            prompt_glyphs: Glyphs::new(&prompt.text, |g| widths.measure(screen, g))?,
             widths,
             first: 0,
             painted: Vec::new(),
@@ -35,7 +37,12 @@ impl<'a> InputView<'a> {
     }
 
     pub fn glyphs(&mut self, text: &str) -> io::Result<Glyphs> {
-        Glyphs::new(text, |g| self.widths.measure(g))
+        Glyphs::new(text, |g| self.widths.measure(self.screen, g))
+    }
+
+    pub fn resize(&mut self, line: &str) -> io::Result<Glyphs> {
+        self.prompt_glyphs = self.glyphs(&self.prompt.text)?;
+        self.glyphs(line)
     }
 
     // Conhost reflows previously painted physical rows when its buffer gets
@@ -53,7 +60,7 @@ impl<'a> InputView<'a> {
                 0
             };
             let text = &row[..row.trim_end_matches(' ').len().max(byte)];
-            let glyphs = Glyphs::new(text, |g| self.widths.measure(g))?;
+            let glyphs = Glyphs::new(text, |g| self.widths.measure(self.screen, g))?;
             let reflow = Layout::wrap(&glyphs, byte, 0, info.size.x as usize);
             // An empty insertion row in our layout isn't text for the console to reflow.
             let mut height = reflow.rows.iter().filter(|r| !r.is_empty()).count().max(1);
@@ -79,13 +86,8 @@ impl<'a> InputView<'a> {
         Ok(top as i16..bottom as i16)
     }
 
-    pub fn redraw(
-        &mut self,
-        screen: &Screen,
-        line: &str,
-        glyphs: &Glyphs,
-        cursor: usize,
-    ) -> io::Result<()> {
+    pub fn redraw(&mut self, line: &str, glyphs: &Glyphs, cursor: usize) -> io::Result<()> {
+        let screen = self.screen;
         let mut info = screen.info()?;
         let width = usize::from(info.window.right.abs_diff(info.window.left)) + 1;
         let height = usize::from(info.window.bottom.abs_diff(info.window.top)) + 1;
@@ -148,7 +150,8 @@ impl<'a> InputView<'a> {
         })
     }
 
-    pub fn finish(&mut self, screen: &Screen, line: &str, suffix: &str) -> io::Result<()> {
+    pub fn finish(&mut self, line: &str, suffix: &str) -> io::Result<()> {
+        let screen = self.screen;
         let info = screen.info()?;
         let footprint = self.footprint(&info)?;
         let top = footprint.start;
@@ -183,7 +186,8 @@ mod tests {
     #[test]
     fn locates_all_old_rows_after_scroll_and_buffer_reflow() {
         let prompt = Prompt::parse("> ", false);
-        let mut view = InputView::new(&prompt).unwrap();
+        let screen = Screen(std::ptr::null_mut()); // ASCII layout never probes the console.
+        let mut view = InputView::new(&prompt, &screen).unwrap();
         view.buffer_width = 8;
         view.painted = vec!["> abcdef".into(), "ghijkl".into()];
         view.caret_row = 1;

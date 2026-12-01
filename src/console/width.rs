@@ -1,70 +1,45 @@
-use super::{Coord, Handle, PROCESSED_OUTPUT, Screen, SetConsoleMode, WRAP_AT_EOL_OUTPUT, ok};
-use std::{
-    collections::HashMap,
-    io,
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    ptr,
-};
+use super::{Coord, ModeGuard, PROCESSED_OUTPUT, Screen, WRAP_AT_EOL_OUTPUT};
+use std::{collections::HashMap, io};
 
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn CreateConsoleScreenBuffer(
-        access: u32,
-        share: u32,
-        security: Handle,
-        flags: u32,
-        data: Handle,
-    ) -> Handle;
-    fn SetConsoleScreenBufferSize(handle: Handle, size: Coord) -> i32;
-}
-
-// The host, font and console text measurement mode determine cell widths. In
-// particular legacy conhost and Windows Terminal can disagree about a single
-// emoji sequence. Probe once per distinct non-ASCII grapheme, off screen.
+// Only probe on the row the editor owns and is about to repaint. Creating and
+// closing even an *inactive* console screen buffer makes some ConPTY hosts
+// replay the main screen from a lossy representation of its cells.
 #[derive(Default)]
 pub(super) struct Widths {
-    buffer: Option<OwnedHandle>,
     cache: HashMap<String, usize>,
 }
 
 impl Widths {
-    pub fn measure(&mut self, text: &str) -> io::Result<usize> {
-        if let Some(&width) = self.cache.get(text) {
-            return Ok(width);
+    pub fn measure(&mut self, screen: &Screen, text: &str) -> io::Result<usize> {
+        if let Some(&cells) = self.cache.get(text) {
+            return Ok(cells);
         }
-        if self.buffer.is_none() {
-            // GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-            // CONSOLE_TEXTMODE_BUFFER. Never activate this buffer.
-            let raw = unsafe {
-                CreateConsoleScreenBuffer(0xc0000000, 3, ptr::null_mut(), 1, ptr::null_mut())
-            };
-            if raw as isize == -1 {
-                return Err(io::Error::last_os_error());
-            }
-            let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
-            let size = Screen(raw).info()?.size;
-            unsafe {
-                ok(SetConsoleMode(raw, PROCESSED_OUTPUT | WRAP_AT_EOL_OUTPUT))?;
-                // Even in a one-cell viewport, a wide glyph must be measurable
-                // without clipping or scrolling the probe buffer.
-                if size.x < 16 || size.y < 2 {
-                    ok(SetConsoleScreenBufferSize(
-                        raw,
-                        Coord {
-                            x: size.x.max(16),
-                            y: size.y.max(2),
-                        },
-                    ))?;
-                }
-            }
-            self.buffer = Some(handle);
-        }
-        let screen = Screen(self.buffer.as_ref().unwrap().as_raw_handle());
-        screen.position(Coord { x: 0, y: 0 })?;
-        screen.write(text)?;
         let info = screen.info()?;
-        let width = info.cursor.y as usize * info.size.x as usize + info.cursor.x as usize;
-        self.cache.insert(text.into(), width);
-        Ok(width)
+        let origin = Coord {
+            x: info.window.left,
+            y: info.cursor.y,
+        };
+        let cols = usize::from(info.window.right.abs_diff(origin.x)) + 1;
+        // At most two cells per scalar, including on legacy hosts that paint
+        // a ZWJ sequence as multiple glyphs. Don't write outside a horizontally
+        // scrolled viewport, even if the underlying buffer has more room.
+        let bound = text.chars().count() * 2;
+        if bound >= cols && info.window.right < info.size.x - 1 {
+            return Ok(bound);
+        }
+        let _mode = ModeGuard::change(screen.0, |m| (m | PROCESSED_OUTPUT) & !WRAP_AT_EOL_OUTPUT)?;
+        screen.position(origin)?;
+        let measured = screen.write(text).and_then(|()| screen.info());
+        // Restore the caret even on an error. redraw/finish clears this row.
+        screen.position(info.cursor)?;
+        let end = measured?.cursor;
+        let cells = usize::from(end.x.abs_diff(origin.x));
+        if end.x == info.window.right && bound > cells {
+            // A non-wrapping cursor sticks to the last cell. Don't cache a
+            // clipped measurement as the intrinsic width after a resize.
+            return Ok(bound);
+        }
+        self.cache.insert(text.into(), cells);
+        Ok(cells)
     }
 }

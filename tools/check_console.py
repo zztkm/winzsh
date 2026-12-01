@@ -1,10 +1,39 @@
 """Optional Windows 11 release smoke/latency check, in a private headless console."""
+import argparse
 import os
 from pathlib import Path
 from statistics import median
 import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic, perf_counter_ns, sleep
+
+
+def check_prompt_history(root, exe, host):
+    # Keep stdin open until exit: closing the ConPTY input pipe can tear down
+    # the host before it has emitted the last repaint. A file drains VT output
+    # without ever blocking the writer on a full pipe.
+    env = {**os.environ, "HOME": str(root), "USERPROFILE": str(root), "PATH": str(root),
+           "PROMPT": r"\e[32m作業\e[0m 🌏 ", "PROMPT_COMMAND": ""}
+    with (root / "terminal.vt").open("w+b") as vt:
+        with subprocess.Popen([host, "--headless", "--width", "32", "--height", "8",
+                               exe, "--no-rc"], cwd=root, env=env,
+                              stdin=subprocess.PIPE, stdout=vt) as session:
+            try:
+                # Submit text, empty lines, and a command spanning several rows.
+                value = "か\u3099👩‍💻" * 10
+                session.stdin.write(f"echo 🦀\r\r\recho {value} > result\r\x03exit\r".encode())
+                session.stdin.flush()
+                session.wait(timeout=12)
+            finally:
+                if session.poll() is None:
+                    session.kill()
+                    session.wait(timeout=8)
+        vt.seek(0)
+        transcript = vt.read().decode("utf-8")
+    if (root / "result").read_bytes() != (value + "\n").encode():
+        raise RuntimeError("confirmed Unicode command differs from input")
+    if "🌏" not in transcript or "🦀" not in transcript or "\ufffd" in transcript:
+        raise RuntimeError("missing or replaced Unicode in the console transcript")
 
 
 def check(root, exe, probe_source):
@@ -68,7 +97,14 @@ def check(root, exe, probe_source):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--console-host", type=Path,
+                        default=Path(os.environ["SystemRoot"]) / "System32/conhost.exe",
+                        help="headless host for the Unicode transcript check (e.g. OpenConsole.exe)")
+    args = parser.parse_args()
     repo = Path(__file__).resolve().parents[1]
+    exe = repo / "target/release/winzsh.exe"
     with TemporaryDirectory(prefix="check-console-", dir=repo / "target") as d:
-        check(Path(d), repo / "target/release/winzsh.exe", repo / "tests/fixtures/probe.rs")
+        check_prompt_history(Path(d), exe, args.console_host)
+        check(Path(d), exe, repo / "tests/fixtures/probe.rs")
     print("private console checks passed")
