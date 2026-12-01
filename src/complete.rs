@@ -162,7 +162,12 @@ impl Completion {
                     let Ok(name) = entry.file_name().into_string() else {
                         continue;
                     };
-                    if !command_ext(shell, &name) || !entry.path().is_file() {
+                    // A suggested stem is a prefix of the full name. Reject
+                    // unrelated entries before querying their file metadata.
+                    if !starts_with(&name, &folded)
+                        || !command_ext(shell, &name)
+                        || !entry.path().is_file()
+                    {
                         continue;
                     }
                     let (stem, ext) = name.rsplit_once('.').unwrap();
@@ -176,9 +181,7 @@ impl Completion {
                     } else {
                         &name
                     };
-                    if starts_with(suggestion, &folded) {
-                        add(&mut candidates, suggestion.into(), false);
-                    }
+                    add(&mut candidates, suggestion.into(), false);
                 }
             }
         }
@@ -281,7 +284,13 @@ mod tests {
         fs::create_dir(&path).unwrap();
         let root = Temp(path);
         fs::create_dir(root.0.join("bin")).unwrap();
-        for name in ["test-pi.CmD", "test-job.BAT", "test-ps.PS1"] {
+        fs::create_dir(root.0.join("bin/test-folder.exe")).unwrap();
+        for name in [
+            "test-pi.CmD",
+            "test-job.BAT",
+            "test-ps.PS1",
+            "test-two.parts.cmd",
+        ] {
             fs::write(root.0.join("bin").join(name), "").unwrap();
         }
 
@@ -299,6 +308,8 @@ mod tests {
         assert_eq!(candidates("test-pi.c", &shell), ["test-pi.CmD "]);
         assert_eq!(candidates("test-j", &shell), ["test-job.BAT "]);
         assert!(candidates("test-ps", &shell).is_empty());
+        assert!(candidates("test-f", &shell).is_empty());
+        assert_eq!(candidates("TEST-T", &shell), ["test-two.parts.cmd "]);
         assert_eq!(candidates(r".\bin\test-p", &shell), [r".\bin\test-pi.CmD "]);
         assert_eq!(
             candidates(r".\bin\test-j", &shell),
