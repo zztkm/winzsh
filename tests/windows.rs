@@ -332,6 +332,26 @@ fn state_does_not_leak_from_a_pipeline() {
 }
 
 #[test]
+fn unset_removes_names_from_shell_and_child_environment() {
+    let f = Fixture::new();
+    fs::write(f.root().join("remove"), "unset -- -flag MiXeD missing").unwrap();
+    let output = f.run("export mixed=ok -flag=yes; unset mixed | probe copy; probe env MIXED; source remove; probe has-env MIXED; probe has-env -flag; echo 'value='$mixed; unset && which unset");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        text(&output.stdout),
+        "ok\nfalse\nfalse\nvalue=\nunset: builtin\n"
+    );
+    assert!(output.stderr.is_empty());
+    let output = f.run("export PATHEXT=; unset PATHEXT; which probe");
+    assert!(output.status.success(), "{output:?}"); // absent restores default PATHEXT; empty would not
+    for bad in ["unset -f NAME", "unset NAME ''", "unset NAME BAD=VALUE"] {
+        let output = f.run(&format!("export NAME=kept; {bad} || probe env NAME"));
+        assert_eq!(text(&output.stdout), "kept\n");
+        assert_eq!(f.run(bad).status.code(), Some(2));
+    }
+}
+
+#[test]
 fn tilde_and_default_cd_use_home_or_userprofile() {
     let f = Fixture::new();
     let home = f.root().join("空白 日本語");

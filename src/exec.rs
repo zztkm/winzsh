@@ -17,7 +17,7 @@ use crate::{
 };
 
 pub const BUILTINS: &[&str] = &[
-    "alias", "cd", "clear", "echo", "exit", "export", "ls", "pwd", "source", "which",
+    "alias", "cd", "clear", "echo", "exit", "export", "ls", "pwd", "source", "unset", "which",
 ];
 
 // The command reader owns stdin in stdin-script mode. That default must
@@ -362,6 +362,26 @@ impl Shell {
                     } else {
                         return Ok(report(err, name, format_args!("{arg}: not defined"), 1));
                     }
+                }
+            }
+            "unset" => {
+                let names = match args.split_first() {
+                    Some((end, names)) if end == "--" => names,
+                    Some((flag, _)) if flag.starts_with('-') => {
+                        return Ok(report(err, name, "usage: unset [--] [NAME...]", 2));
+                    }
+                    _ => args,
+                };
+                // Match the names export can set, including Windows names
+                // that aren't shell identifiers. Reject invalid input first.
+                if names
+                    .iter()
+                    .any(|key| key.is_empty() || key.contains(['=', '\0']))
+                {
+                    return Ok(report(err, name, "invalid environment name", 2));
+                }
+                for key in names {
+                    self.env.remove(&key.to_uppercase());
                 }
             }
             "export" => {

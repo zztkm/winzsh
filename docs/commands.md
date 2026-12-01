@@ -20,6 +20,7 @@ winzsh のプロンプトとスクリプトでは同じ構文を使います。b
 | `echo [ARG...]` | 引数を表示 |
 | `alias [NAME=VALUE...]` | エイリアスを確認・設定 |
 | `export [NAME=VALUE...]` | 環境変数を確認・設定 |
+| `unset [--] [NAME...]` | 環境変数を空にするのではなく削除する。大小文字は区別せず、未定義名は無視。例: `unset PROMPT_COMMAND` で動的プロンプトを無効化 |
 | `source FILE` | UTF-8 のファイルを現在のシェルで実行。例: `source "$USERPROFILE\.winzshrc"` で設定を再読み込み |
 | `clear` | コンソールの表示領域を消去し、カーソルを左上へ移動。出力先がファイルやパイプなら何も出力しない |
 | `exit [STATUS]` | 終了コードを指定してシェルを終了 |

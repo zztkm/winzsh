@@ -68,6 +68,7 @@ fn main() {
                 println!("[{arg}]");
             }
         }
+        Some("has-env") => println!("{}", env::var_os(args.next().unwrap()).is_some()),
         Some("env") => println!("{}", env::var(args.next().unwrap()).unwrap_or_default()),
         Some("copy") => {
             io::copy(&mut io::stdin().lock(), &mut io::stdout().lock()).unwrap();
