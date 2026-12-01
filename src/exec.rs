@@ -21,7 +21,7 @@ mod files;
 
 pub const BUILTINS: &[&str] = &[
     "alias", "cd", "clear", "cp", "dirs", "echo", "exit", "export", "ls", "mkdir", "mv", "popd",
-    "pushd", "pwd", "source", "unalias", "unset", "version", "which",
+    "pushd", "pwd", "rm", "rmdir", "source", "touch", "unalias", "unset", "version", "which",
 ];
 
 // The command reader owns stdin in stdin-script mode. That default must
@@ -355,6 +355,7 @@ impl Shell {
                 writeln!(out, "{}", self.cwd.display())?;
             }
             "echo" => writeln!(out, "{}", args.join(" "))?,
+            "touch" | "rm" | "rmdir" => return Ok(files::maintain(self, name, args, err)),
             "cp" | "mv" => return Ok(files::transfer(self, name, args, err)),
             "mkdir" => return Ok(self.mkdir(args, err)),
             "ls" => {

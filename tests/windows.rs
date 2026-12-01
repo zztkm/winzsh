@@ -401,6 +401,82 @@ fn recursive_copy_rejects_junctions_and_leaves_the_source_alone() {
 }
 
 #[test]
+fn touch_updates_timestamps_without_truncating_or_creating_with_c() {
+    let f = Fixture::new();
+    let cwd = f.root().join("空白 日本語");
+    let path = cwd.join("-ログ");
+    fs::write(&path, b"keep").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(std::time::SystemTime::UNIX_EPOCH)
+        .unwrap();
+    let output = f.run(r#"which touch rm rmdir && cd "空白 日本語\" && touch -c absent && touch -- -ログ new && touch ."#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        text(&output.stdout),
+        "touch: builtin\nrm: builtin\nrmdir: builtin\n"
+    );
+    assert!(path.metadata().unwrap().modified().unwrap() > std::time::SystemTime::UNIX_EPOCH);
+    assert_eq!(fs::read(path).unwrap(), b"keep");
+    assert!(!cwd.join("absent").exists());
+    assert_eq!(fs::read(cwd.join("new")).unwrap(), b"");
+}
+
+#[test]
+fn removal_continues_after_errors_but_protects_directories_and_shell_cwd() {
+    let f = Fixture::new();
+    assert!(
+        f.run(r#"mkdir -p "作業\child" && touch -- -note"#)
+            .status
+            .success()
+    );
+    for script in [
+        r"rm 作業",
+        r"rmdir 作業",
+        r"cd 作業 && rm -r .",
+        r"cd 作業\child && rm -r ..",
+        r"cd 作業\child && rm -r ..\..\作業",
+        r"rmdir local.exe",
+        r#"rm -rf """#,
+    ] {
+        let output = f.run(script);
+        assert_eq!(output.status.code(), Some(1), "{script}: {output:?}");
+        assert!(!output.stderr.is_empty());
+        assert!(f.root().join("作業/child").is_dir());
+    }
+    let output = f.run("rm -- missing -note");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("missing"));
+    assert!(!f.root().join("-note").exists());
+    assert!(
+        f.run(r"rm -f && rm -f missing && rmdir 作業\child && rm -r 作業")
+            .status
+            .success()
+    );
+    assert!(!f.root().join("作業").exists());
+    for script in ["rm", "rm -x local.exe", "touch -x new", "rmdir"] {
+        assert_eq!(f.run(script).status.code(), Some(2));
+    }
+}
+
+#[test]
+fn removing_a_junction_or_tree_never_removes_the_target_contents() {
+    let f = Fixture::new();
+    let sentinel = f.root().join("空白 日本語/keep");
+    fs::write(&sentinel, b"keep").unwrap();
+    for script in [r"rm bin\link", r"rmdir bin\link", "rm -rf bin"] {
+        fixture_junction(&f);
+        assert_eq!(f.run(r"touch bin\link").status.code(), Some(1));
+        let output = f.run(script);
+        assert!(output.status.success(), "{script}: {output:?}");
+        assert!(!f.root().join("bin/link").exists());
+        assert_eq!(fs::read(&sentinel).unwrap(), b"keep");
+    }
+}
+
+#[test]
 fn mkdir_creates_directories_relative_to_the_shell_cwd() {
     let f = Fixture::new();
     let output = f.run(r#"which mkdir && cd bin && mkdir -- "作業 用\" -logs"#);

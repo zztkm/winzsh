@@ -7,6 +7,9 @@ use std::{
 
 use super::{Shell, report};
 
+mod maintenance;
+pub(super) use maintenance::maintain;
+
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
 fn is_reparse(meta: &fs::Metadata) -> bool {
