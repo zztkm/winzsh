@@ -17,10 +17,11 @@ use crate::{
 };
 
 mod dirs;
+mod files;
 
 pub const BUILTINS: &[&str] = &[
-    "alias", "cd", "clear", "dirs", "echo", "exit", "export", "ls", "mkdir", "popd", "pushd",
-    "pwd", "source", "unalias", "unset", "version", "which",
+    "alias", "cd", "clear", "cp", "dirs", "echo", "exit", "export", "ls", "mkdir", "mv", "popd",
+    "pushd", "pwd", "source", "unalias", "unset", "version", "which",
 ];
 
 // The command reader owns stdin in stdin-script mode. That default must
@@ -354,6 +355,7 @@ impl Shell {
                 writeln!(out, "{}", self.cwd.display())?;
             }
             "echo" => writeln!(out, "{}", args.join(" "))?,
+            "cp" | "mv" => return Ok(files::transfer(self, name, args, err)),
             "mkdir" => return Ok(self.mkdir(args, err)),
             "ls" => {
                 let mut status = 0;

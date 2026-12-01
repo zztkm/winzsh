@@ -320,6 +320,84 @@ fn ls_preserves_names_order_and_failures_across_operands() {
     assert_eq!(text(&output.stdout), "a dir\\\nz file\n日本語\n");
 }
 
+// Directory junctions do not require the symbolic-link privilege.
+fn fixture_junction(f: &Fixture) {
+    let output = Command::new("cmd.exe")
+        .current_dir(f.root())
+        .args(["/d", "/c", "mklink", "/J", r"bin\link", "空白 日本語"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn copies_moves_and_renames_without_external_tools() {
+    let f = Fixture::new();
+    let output = f.run(r#"which cp mv && cd "空白 日本語\" && mkdir -p src\empty && echo 本文 > "src\元 メモ" && cp -r src "写し 一式" && mv "写し 一式\元 メモ" -note && cp -- -note src && mv -- -note renamed && mv "写し 一式" src"#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(text(&output.stdout), "cp: builtin\nmv: builtin\n");
+    let cwd = f.root().join("空白 日本語");
+    assert_eq!(
+        fs::read(cwd.join("src/-note")).unwrap(),
+        fs::read(cwd.join("renamed")).unwrap()
+    );
+    assert!(cwd.join("src/写し 一式/empty").is_dir());
+    assert!(!cwd.join("-note").exists());
+    assert!(
+        f.run(r#"cd "空白 日本語" && mkdir many && cp src\-note renamed many"#)
+            .status
+            .success()
+    );
+    assert!(cwd.join("many/-note").is_file());
+    assert!(cwd.join("many/renamed").is_file());
+}
+
+#[test]
+fn transfers_do_not_clobber_aliases_merge_directories_or_recurse_into_the_source() {
+    let f = Fixture::new();
+    fs::write(f.root().join("a"), b"original").unwrap();
+    fs::hard_link(f.root().join("a"), f.root().join("alias")).unwrap();
+    fs::write(f.root().join("b"), b"keep").unwrap();
+    for script in [
+        "cp a a",
+        "cp a alias",
+        "cp a b",
+        "mv a b",
+        "cp bin other",
+        "cp -r bin BIN",
+        "mv bin bin",
+        "cp a b missing",
+    ] {
+        let output = f.run(script);
+        assert_eq!(output.status.code(), Some(1), "{script}: {output:?}");
+        assert!(!output.stderr.is_empty());
+    }
+    assert_eq!(fs::read(f.root().join("a")).unwrap(), b"original");
+    assert_eq!(fs::read(f.root().join("b")).unwrap(), b"keep");
+    assert!(!f.root().join("bin/bin").exists());
+    assert!(!f.root().join("missing").exists());
+    for script in ["cp", "mv a", "cp -x a b"] {
+        assert_eq!(f.run(script).status.code(), Some(2));
+    }
+}
+
+#[test]
+fn recursive_copy_rejects_junctions_and_leaves_the_source_alone() {
+    let f = Fixture::new();
+    let link = f.root().join("bin/link");
+    fixture_junction(&f);
+    for script in [
+        r"cp -r bin backup",
+        r"cp local.exe bin\link",
+        r"mv bin\link renamed",
+    ] {
+        assert_eq!(f.run(script).status.code(), Some(1), "{script}");
+    }
+    assert!(link.is_dir());
+    assert!(!f.root().join("空白 日本語/local.exe").exists());
+    assert!(!f.root().join("backup").exists());
+}
+
 #[test]
 fn mkdir_creates_directories_relative_to_the_shell_cwd() {
     let f = Fixture::new();
