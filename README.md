@@ -8,13 +8,15 @@ Windows のパスとネイティブコマンドをそのまま扱える、Window
 
 ## バージョニング
 
-winzsh は [CalVer](https://calver.org/) の `YYYY.MM.MICRO` 形式を使います。`YYYY.MM` はリリース年月（UTC）で、月はゼロ埋めしません。`MICRO` は毎月 `0` から始まるリリース番号です。開発版には `-dev` を付けます。たとえば、最初の開発版は `2026.11.0-dev`、その正式版は `2026.11.0`、同じ月の次の正式版は `2026.11.1` です。
+winzsh は [CalVer](https://calver.org/) の `YYYY.MM.MICRO` 形式を使います。`YYYY.MM` はリリース年月（UTC）で、月はゼロ埋めしません。`MICRO` はその月の正式版の番号で、`0` から始まります。
+
+同じ正式版に向けた最初の開発版は `-dev`、2回目以降は `-dev.1`、`-dev.2`、… とします。たとえば `2026.12.0-dev` → `2026.12.0-dev.1` → `2026.12.0-dev.2` はすべて `2026.12.0` に向けた開発版です。開発版を出すだけでは `MICRO` を上げません。同じ月に次の正式版 `2026.12.1` の開発を始めるときは、`2026.12.1-dev` から始めます。
 
 ## 配布とリリース
 
 [GitHub Releases](https://github.com/zztkm/winzsh/releases) から `winzsh-windows-x64.zip` をダウンロードし、展開して `winzsh.exe` を起動できます。
 
-リリースするには、バージョンを更新したコミットにタグを付け、そのタグを push します（例: `git tag v2026.11.0` → `git push origin v2026.11.0`）。タグのコミットで Windows CI が成功すると、リリースビルドの `winzsh.exe`、README、LICENSE を ZIP にまとめ、そのタグの GitHub Release に添付して公開します。`-dev` で終わるタグは Pre-release として公開します。PR や `main` への通常の push では公開しません。
+リリースするには、`Cargo.toml` のバージョンと一致するタグ（例: `v2026.12.0-dev.1`）を、そのバージョンのコミットに付けて push します。Windows CI が成功すると、`winzsh.exe`、README、LICENSE を ZIP にまとめて GitHub Release に添付します。`-dev` と `-dev.N` はどちらも Pre-release です。接尾辞のないタグは正式版公開の明示的な指示がある場合にのみ使います。規則外のタグやバージョンの不一致では公開しません。PR や `main` への通常の push でも公開しません。
 
 ## ビルドと起動
 

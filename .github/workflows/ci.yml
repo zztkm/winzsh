@@ -31,6 +31,10 @@ jobs:
           prek-version: '0.5.12'
           extra-args: --all-files
 
+      - name: Test release tag classification
+        shell: pwsh
+        run: ./tests/release-tag.ps1
+
       - name: Test
         run: cargo test --locked --all-targets
 
@@ -59,7 +63,8 @@ jobs:
         shell: pwsh
         run: |
           $flags = @('--verify-tag', '--generate-notes')
-          if ($env:GITHUB_REF_NAME -clike '*-dev') {
+          $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if (./tools/is-prerelease.ps1 -Tag $env:GITHUB_REF_NAME -PackageVersion $version) {
             $flags += '--prerelease'
           }
           gh release create @flags -- $env:GITHUB_REF_NAME winzsh-windows-x64.zip
