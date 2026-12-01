@@ -2,6 +2,8 @@
 
 # winzsh
 
+Windows zztkm shell.
+
 Windows のパスとネイティブコマンドをそのまま扱える、Windows 11 x64 向けの対話シェルです。
 
 ![winzsh の実行画面](assets/winzsh-screenshot.png)
@@ -66,7 +68,7 @@ pwd; ls
 - バッチのパスや引数に `%`、二重引用符そのもの、制御文字が含まれる場合は、`cmd.exe` の再解釈を避けるため起動せずエラーにします。バッチは UNC の作業ディレクトリからは実行できません。
 - `.ps1` は検索・起動の対象外です。`powershell.exe -File .\build.ps1` のようにインタープリターを指定します。
 
-組み込み: `cd [DIR]`、`pushd [DIR]`、`popd`、`dirs [-p|-c]`、`pwd`、`ls [PATH...]`、`which COMMAND...`、`echo [ARG...]`、`alias [NAME=VALUE...]`、`unalias [--] NAME...` / `unalias -a`、`export [NAME=VALUE...]`、`unset [--] [NAME...]`、`source FILE`、`clear`、`version`、`exit [STATUS]`。
+組み込み: `cd [DIR]`、`pushd [DIR]`、`popd`、`dirs [-p|-c]`、`pwd`、`ls [PATH...]`、`mkdir [-p] [--] DIR...`、`which COMMAND...`、`echo [ARG...]`、`alias [NAME=VALUE...]`、`unalias [--] NAME...` / `unalias -a`、`export [NAME=VALUE...]`、`unset [--] [NAME...]`、`source FILE`、`clear`、`version`、`exit [STATUS]`。
 
 ## 対話操作と設定
 
