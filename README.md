@@ -91,7 +91,7 @@ alias ll='ls'
 export PROMPT="winzsh> "
 ```
 
-`PROMPT` 未設定時は作業ディレクトリを表示し、ホーム配下は `~\dev` のように省略します。`cd -` で直前の作業ディレクトリに戻れます。`cd ~` や `cd ~\Documents` も使えます。ホームは空でない `$HOME`、なければ `%USERPROFILE%` です。シェルスクリプトの完全互換、ワイルドカード展開、ジョブ制御、Lua 拡張は初期版の対象外です。
+`PROMPT` 未設定時は作業ディレクトリを表示し、ホーム配下は `~\dev` のように省略します。`cd -` で直前の作業ディレクトリに戻れます。`cd ~` や `cd ~\Documents` も使えます。ホームは空でない `$HOME`、なければ `%USERPROFILE%` です。
 
 ### zprompt.exe を使う
 

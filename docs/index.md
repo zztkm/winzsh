@@ -40,8 +40,6 @@ C:\Windows\System32\cmd.exe
 C:\>
 ```
 
-bash や zsh と同じスクリプトが動くわけではありません。たとえば `*.txt` のようなワイルドカードは展開しません。
-
 ## 1. GitHub Releases からインストールする
 
 1. [winzsh の GitHub Releases](https://github.com/zztkm/winzsh/releases) で使いたいバージョンを選びます。「Pre-release」は開発版です。
