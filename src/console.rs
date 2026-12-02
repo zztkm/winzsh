@@ -3,7 +3,6 @@ use std::{ffi::c_void, io, mem::MaybeUninit};
 use crate::{complete::Completion, state::Shell};
 
 mod layout;
-mod prompt_process;
 mod view;
 mod width;
 use view::InputView;
@@ -492,7 +491,7 @@ impl Prompt {
 
     fn external(shell: &Shell) -> Option<Self> {
         let path = shell.resolve_prompt_exe(shell.get("PROMPT_COMMAND"))?;
-        let bytes = prompt_process::capture(shell.external(&path, &[]).ok()?)?;
+        let bytes = crate::helper_process::capture(shell.external(&path, &[]).ok()?)?;
         Self::from_stdout(&bytes)
     }
 

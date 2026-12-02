@@ -2,6 +2,7 @@ mod batch;
 mod complete;
 mod console;
 mod exec;
+mod helper_process;
 mod state;
 mod syntax;
 

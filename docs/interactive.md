@@ -15,7 +15,7 @@ description: winzsh のキー操作と履歴・補完の使い方、.winzshrc �
 | --- | --- |
 | ← / →、Home / End | 入力行の中でカーソルを移動 |
 | ↑ / ↓ | 前後の履歴を呼び出す |
-| Tab | コマンド名またはパスを補完。複数候補があれば繰り返し押して切り替える |
+| Tab | コマンド名・パス・設定したコマンドの引数を補完。複数候補があれば繰り返し押して切り替える |
 | Ctrl+C | 編集中の行を取り消す。外部コマンドの実行中は Windows のコンソールイベントに任せ、コマンド終了後にプロンプトへ戻る |
 | Ctrl+D または Ctrl+Z | 空行で押すとシェルを終了 |
 
@@ -30,6 +30,22 @@ export EDITOR=notepad.exe
 ```
 
 `USERPROFILE` が絶対パスでなければ起動設定を読み込みません。作業ディレクトリの `.winzshrc` を代わりに読むことはありません。設定を一時的に使わずに起動するには `winzsh --no-rc` を使います。
+
+## Bash の補完を使う
+
+Git for Windows の標準インストールなら、次の 2 行を `.winzshrc` に追加します。`git` 自体は通常どおり `PATH` に置いてください。
+
+```text
+export WINZSH_COMPLETION_BASH="C:\Program Files\Git\usr\bin\bash.exe"
+export WINZSH_BASH_COMPLETION_GIT="C:\Program Files\Git\mingw64\share\git\completion\git-completion.bash"
+```
+
+`source "$USERPROFILE\.winzshrc"` で設定を読み直し、`git statu` の直後で Tab を押すと `git status ` になります。リポジトリ内なら `git switch ma` でブランチ名、`git status --shor` でオプションも補完できます。候補が複数あれば Tab で順に選べます。
+
+他のコマンドも、たとえば `demo` なら `WINZSH_BASH_COMPLETION_DEMO` に、Bash で `complete -F 関数名 demo` を登録するスクリプトを指定します。補完時にはスクリプトのコードが現在の作業ディレクトリで実行されます。**Bash とスクリプトには信頼するファイルの絶対パスだけを指定してください。** プロファイルや `.bashrc` は読まないため、追加のライブラリが必要な場合は、指定するスクリプトから読み込んでください。
+
+- 対象は Bash の関数ベースの補完です。関数には現在のコマンドの先頭からカーソルまでを `COMP_LINE` / `COMP_POINT` で、winzsh の規則で引用・変数・エイリアスを展開した語を `COMP_WORDS` / `COMP_CWORD` で渡し、`COMPREPLY` の候補を winzsh の一語として挿入します。Readline の語分割や `complete -C`、zsh の `compdef` / `_git` には対応していません。
+- リダイレクト先では常にパスを補完します。未設定・候補なし・失敗・時間や出力の上限（起動後 1 秒、16 KiB）を超えた場合も通常のパス補完になります。Git の補完だけを無効にするには `unset WINZSH_BASH_COMPLETION_GIT` を実行します。
 
 ## プロンプトを変える
 

@@ -163,7 +163,7 @@ fn output_file(path: &Path, append: bool) -> io::Result<File> {
 }
 
 impl Shell {
-    fn arguments(&self, words: &[Word]) -> Result<Vec<String>, &'static str> {
+    pub(crate) fn arguments(&self, words: &[Word]) -> Result<Vec<String>, &'static str> {
         let mut args: Vec<_> = words.iter().map(|w| self.expand(w)).collect();
         let mut seen = BTreeSet::new();
         while let Some((_, words)) = self.aliases.get(&args[0]) {

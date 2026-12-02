@@ -1,4 +1,4 @@
-//! Bounded stdout capture for automatic prompt helpers (not user commands).
+//! Bounded stdout capture for automatic interactive helpers (not user commands).
 use std::{
     ffi::c_void,
     io::{self, Read},
@@ -64,7 +64,7 @@ unsafe extern "system" {
 
 fn private_job() -> io::Result<OwnedHandle> {
     // No name and no inheritable handle. Dropping our sole handle cleans up
-    // the entire prompt process tree, including on the success path.
+    // the entire helper process tree, including on the success path.
     let raw = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
     if raw.is_null() {
         return Err(io::Error::last_os_error());
@@ -73,7 +73,9 @@ fn private_job() -> io::Result<OwnedHandle> {
     let mut limits = ExtendedLimits::default();
     limits.basic.flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     // JobObjectExtendedLimitInformation = 9. The structure lives through this call.
-    super::ok(unsafe { SetInformationJobObject(raw, 9, &limits, size_of_val(&limits) as u32) })?;
+    if unsafe { SetInformationJobObject(raw, 9, &limits, size_of_val(&limits) as u32) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
     Ok(job)
 }
 
@@ -111,7 +113,7 @@ fn exited(child: &Child, timeout: Duration) -> io::Result<bool> {
     }
 }
 
-pub(super) fn capture(mut command: Command) -> Option<Vec<u8>> {
+pub fn capture(mut command: Command) -> Option<Vec<u8>> {
     let job = private_job().ok()?;
     let mut child = command
         .stdin(Stdio::null())

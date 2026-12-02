@@ -7,7 +7,11 @@ use crate::{
     syntax::{alias_words, explicit_path},
 };
 
+mod bash;
+
 struct Target {
+    segment: usize,
+    redirect: bool,
     start: usize,
     end: usize,
     command: bool,
@@ -17,6 +21,7 @@ struct Target {
 fn target(line: &str, cursor: usize, shell: &Shell) -> Option<Target> {
     let left = &line[..cursor];
     let mut start = cursor;
+    let mut segment = 0;
     let mut word = false;
     let mut quote = None;
     let mut command = true;
@@ -32,13 +37,14 @@ fn target(line: &str, cursor: usize, shell: &Shell) -> Option<Target> {
             if word {
                 if redirect {
                     redirect = false;
-                } else {
+                } else if !(ch == '>' && &left[start..i] == "2") {
                     command = false;
                 }
             }
             word = false;
             match ch {
                 ';' | '|' | '&' => {
+                    segment = i + 1;
                     command = true;
                     redirect = false;
                 }
@@ -87,6 +93,8 @@ fn target(line: &str, cursor: usize, shell: &Shell) -> Option<Target> {
         }
     }
     Some(Target {
+        segment,
+        redirect,
         start,
         end,
         command: command && !redirect,
@@ -137,85 +145,113 @@ pub struct Completion {
     next: usize,
 }
 
-impl Completion {
-    pub fn new(line: &str, cursor: usize, shell: &Shell) -> Option<Self> {
-        let target = target(line, cursor, shell)?;
-        let prefix = &target.prefix;
-        let mut candidates = BTreeMap::new();
-        let bare_command = target.command && !explicit_path(prefix);
-        if bare_command {
-            let folded = prefix.to_uppercase();
-            for name in BUILTINS
-                .iter()
-                .copied()
-                .chain(shell.aliases.keys().map(String::as_str))
-            {
-                if starts_with(name, &folded) {
-                    add(&mut candidates, name.into(), false);
-                }
-            }
-            for dir in shell.path_dirs() {
-                let Ok(entries) = fs::read_dir(dir) else {
-                    continue;
-                };
-                for entry in entries.flatten() {
-                    let Ok(name) = entry.file_name().into_string() else {
-                        continue;
-                    };
-                    // A suggested stem is a prefix of the full name. Reject
-                    // unrelated entries before querying their file metadata.
-                    if !starts_with(&name, &folded)
-                        || !command_ext(shell, &name)
-                        || !entry.path().is_file()
-                    {
-                        continue;
-                    }
-                    let (stem, ext) = name.rsplit_once('.').unwrap();
-                    let suggestion = if !stem.is_empty()
-                        && !stem.ends_with(['.', ' '])
-                        && Path::new(stem).extension().is_none()
-                        && starts_with(stem, &folded)
-                        && shell.extensions().any(|e| e[1..].eq_ignore_ascii_case(ext))
-                    {
-                        stem
-                    } else {
-                        &name
-                    };
-                    add(&mut candidates, suggestion.into(), false);
-                }
+struct Candidate {
+    word: String,
+    append_space: bool,
+}
+
+fn native_candidates(shell: &Shell, target: &Target) -> Vec<Candidate> {
+    let prefix = &target.prefix;
+    let mut candidates = BTreeMap::new();
+    let bare_command = target.command && !explicit_path(prefix);
+    if bare_command {
+        let folded = prefix.to_uppercase();
+        for name in BUILTINS
+            .iter()
+            .copied()
+            .chain(shell.aliases.keys().map(String::as_str))
+        {
+            if starts_with(name, &folded) {
+                add(&mut candidates, name.into(), false);
             }
         }
-        let split = prefix.rfind(['\\', '/', ':']).map_or(0, |i| i + 1);
-        let (dir, partial) = prefix.split_at(split);
-        let folded = partial.to_uppercase();
-        let sep = if dir.ends_with('/') { '/' } else { '\\' };
-        if let Ok(entries) = fs::read_dir(shell.path(dir)) {
+        for dir in shell.path_dirs() {
+            let Ok(entries) = fs::read_dir(dir) else {
+                continue;
+            };
             for entry in entries.flatten() {
                 let Ok(name) = entry.file_name().into_string() else {
                     continue;
                 };
-                if !starts_with(&name, &folded) {
+                // A suggested stem is a prefix of the full name. Reject
+                // unrelated entries before querying their file metadata.
+                if !starts_with(&name, &folded)
+                    || !command_ext(shell, &name)
+                    || !entry.path().is_file()
+                {
                     continue;
                 }
-                let is_dir = entry.path().is_dir();
-                if !is_dir && target.command && (bare_command || !command_ext(shell, &name)) {
-                    continue;
-                }
-                let dir = if bare_command { ".\\" } else { dir };
-                let candidate = if is_dir {
-                    format!("{dir}{name}{sep}")
+                let (stem, ext) = name.rsplit_once('.').unwrap();
+                let suggestion = if !stem.is_empty()
+                    && !stem.ends_with(['.', ' '])
+                    && Path::new(stem).extension().is_none()
+                    && starts_with(stem, &folded)
+                    && shell.extensions().any(|e| e[1..].eq_ignore_ascii_case(ext))
+                {
+                    stem
                 } else {
-                    format!("{dir}{name}")
+                    &name
                 };
-                add(&mut candidates, candidate, is_dir);
+                add(&mut candidates, suggestion.into(), false);
             }
         }
+    }
+    let split = prefix.rfind(['\\', '/', ':']).map_or(0, |i| i + 1);
+    let (dir, partial) = prefix.split_at(split);
+    let folded = partial.to_uppercase();
+    let sep = if dir.ends_with('/') { '/' } else { '\\' };
+    if let Ok(entries) = fs::read_dir(shell.path(dir)) {
+        for entry in entries.flatten() {
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if !starts_with(&name, &folded) {
+                continue;
+            }
+            let is_dir = entry.path().is_dir();
+            if !is_dir && target.command && (bare_command || !command_ext(shell, &name)) {
+                continue;
+            }
+            let dir = if bare_command { ".\\" } else { dir };
+            let candidate = if is_dir {
+                format!("{dir}{name}{sep}")
+            } else {
+                format!("{dir}{name}")
+            };
+            add(&mut candidates, candidate, is_dir);
+        }
+    }
+    candidates
+        .into_values()
+        .map(|(word, is_dir)| Candidate {
+            word,
+            append_space: !is_dir,
+        })
+        .collect()
+}
+
+impl Completion {
+    pub fn new(line: &str, cursor: usize, shell: &Shell) -> Option<Self> {
+        let target = target(line, cursor, shell)?;
+        let supplied = if target.command || target.redirect {
+            None
+        } else {
+            bash::candidates(
+                shell,
+                &line[target.segment..target.start],
+                &line[target.segment..cursor],
+                &target.prefix,
+            )
+        };
+        let candidates = supplied.unwrap_or_else(|| native_candidates(shell, &target));
         let suffix = &line[target.end..];
         let variants: Vec<_> = candidates
-            .into_values()
-            .map(|(name, is_dir)| {
-                let mut new = format!("{}{}", &line[..target.start], quote_word(&name));
-                if !is_dir && (suffix.is_empty() || suffix.starts_with(['|', '&', ';', '<', '>'])) {
+            .into_iter()
+            .map(|Candidate { word, append_space }| {
+                let mut new = format!("{}{}", &line[..target.start], quote_word(&word));
+                if append_space
+                    && (suffix.is_empty() || suffix.starts_with(['|', '&', ';', '<', '>']))
+                {
                     new.push(' ');
                 }
                 let cursor = new.len();
