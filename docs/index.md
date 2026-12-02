@@ -40,39 +40,15 @@ C:\Windows\System32\cmd.exe
 C:\>
 ```
 
-## 1. GitHub Releases からインストールする
+## GitHub Releases からインストールする
+
+インストーラーやスクリプトは用意していません。AI などを利用して GitHub Releases からバイナリを取得しインストールしてください。
 
 1. [winzsh の GitHub Releases](https://github.com/zztkm/winzsh/releases) で使いたいバージョンを選びます。「Pre-release」は開発版です。
 2. **Assets** から `winzsh-windows-x64.zip` をダウンロードし、好きなフォルダーに展開します。
 3. 展開した `winzsh.exe` があるフォルダーで PowerShell を開き、`.\winzsh.exe` を実行します。作業ディレクトリと `>` が表示されたら、winzsh にコマンドを入力できます。
 
 Windows Terminal のプロファイルに登録する場合は、「コマンド ライン」に展開した `winzsh.exe` の絶対パスを指定してください。
-
-## 2. ディレクトリを移動する
-
-次は **winzsh のプロンプト**に入力します。空白を含むパスは引用符で囲みます。バックスラッシュを重ねてエスケープする必要はありません。
-
-```text
-cd "C:\Program Files"
-pwd
-ls
-cd ~
-```
-
-`pwd` は現在地のフルパス、`ls` はディレクトリの内容を表示します。最後の `cd ~` でホームに移動します。終了するには `exit` を入力してください。
-
-## 用途に合わせて起動する
-
-以下は `winzsh.exe` のあるディレクトリからの起動例です。
-
-| 目的 | コマンド |
-| --- | --- |
-| バージョンを確認する | `.\winzsh.exe --version`（winzsh のプロンプトでは `version`） |
-| 起動設定を読み込まずに試す | `.\winzsh.exe --no-rc` |
-| コマンドを一つ実行して終了する | `.\winzsh.exe -c "pwd"` |
-| UTF-8 のスクリプトを実行する | `.\winzsh.exe .\example.wz` |
-
-`-c`、スクリプト、標準入出力をリダイレクトした起動では、起動設定を読み込まず、プロンプトも表示しません。
 
 ## 次に読む
 
