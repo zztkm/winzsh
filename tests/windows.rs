@@ -883,12 +883,12 @@ fn clear_is_silent_on_redirected_output() {
 #[test]
 fn daily_workflow_needs_no_path_entries() {
     let f = Fixture::new();
-    let output = f.run(r#"unset PATH && which cat grep head tail && mkdir 作業 && cd 作業 && touch メモ && echo TODO: 確認 > メモ && echo 完了 >> メモ && cp メモ 控え && mv 控え 履歴 && cat 履歴 | grep TODO | head -n 1 && tail -n 1 履歴 && rm メモ 履歴 && cd .. && rmdir 作業"#);
+    let output = f.run(r#"unset PATH && which cat head tail && mkdir 作業 && cd 作業 && touch メモ && echo TODO: 確認 > メモ && echo 完了 >> メモ && cp メモ 控え && mv 控え 履歴 && cat 履歴 | head -n 1 && tail -n 1 履歴 && rm メモ 履歴 && cd .. && rmdir 作業"#);
     assert!(output.status.success(), "{output:?}");
     assert!(output.stderr.is_empty());
     assert_eq!(
         text(&output.stdout),
-        "cat: builtin\ngrep: builtin\nhead: builtin\ntail: builtin\nTODO: 確認\n完了\n"
+        "cat: builtin\nhead: builtin\ntail: builtin\nTODO: 確認\n完了\n"
     );
     assert!(!f.root().join("作業").exists());
 }
@@ -916,22 +916,19 @@ fn filters_keep_bytes_line_endings_and_unterminated_last_lines() {
             assert_eq!(f.run(&format!("{cmd} {args}")).status.code(), Some(2));
         }
     }
-    let output = f.run("grep -Fin .C -data");
-    assert!(output.status.success());
-    assert_eq!(output.stdout, b"3:b\0.c");
-    let output = f.run("grep -v -- . -data");
-    assert_eq!(output.stdout, b"A\xff\r\n\n");
-    assert_eq!(f.run("grep -n '' --not-a-file").status.code(), Some(2));
-    let output = f.run("grep -n -- '' -data - < -data");
+}
+
+#[test]
+fn grep_is_only_resolved_as_an_external_command() {
+    let f = Fixture::new();
+    assert_eq!(f.run("grep").status.code(), Some(127));
+    fs::write(f.root().join("bin/grep.exe"), probe()).unwrap();
+    let output = f.run("which grep && grep exit 23");
+    assert_eq!(output.status.code(), Some(23));
     assert_eq!(
-        output.stdout,
-        b"-data:1:A\xff\r\n-data:2:\n-data:3:b\0.c-:1:A\xff\r\n-:2:\n-:3:b\0.c"
+        Path::new(text(&output.stdout).trim_end()),
+        f.root().join("bin/grep.EXE")
     );
-    assert_eq!(f.run("grep nope -data").status.code(), Some(1));
-    let output = f.run("grep b missing -data");
-    assert_eq!(output.status.code(), Some(2));
-    assert!(text(&output.stderr).contains("missing"));
-    assert_eq!(output.stdout, b"-data:b\0.c");
 }
 
 #[test]
@@ -949,7 +946,7 @@ fn filters_honor_stdin_ownership_and_stop_on_a_short_consumer() {
     fs::write(f.root().join("data"), b"match\r\n".repeat(32768)).unwrap();
     let output = f
         .command()
-        .args(["-c", "cat | grep match | head -n 1"])
+        .args(["-c", "cat | head -n 1"])
         .stdin(fs::File::open(f.root().join("data")).unwrap())
         .output()
         .unwrap();

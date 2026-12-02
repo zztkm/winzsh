@@ -21,13 +21,13 @@ mod files;
 mod filters;
 
 pub(crate) fn is_filter(name: &str) -> bool {
-    matches!(name, "cat" | "grep" | "head" | "tail")
+    matches!(name, "cat" | "head" | "tail")
 }
 
 pub const BUILTINS: &[&str] = &[
-    "alias", "cat", "cd", "clear", "cp", "dirs", "echo", "exit", "export", "grep", "head", "ls",
-    "mkdir", "mv", "popd", "pushd", "pwd", "rm", "rmdir", "source", "tail", "touch", "unalias",
-    "unset", "version", "which",
+    "alias", "cat", "cd", "clear", "cp", "dirs", "echo", "exit", "export", "head", "ls", "mkdir",
+    "mv", "popd", "pushd", "pwd", "rm", "rmdir", "source", "tail", "touch", "unalias", "unset",
+    "version", "which",
 ];
 
 // The command reader owns stdin in stdin-script mode. That default must
@@ -314,7 +314,7 @@ impl Shell {
                 Ok(status)
             }) {
             Ok(status) => status,
-            Err(e) => report(&mut err, name, e, if name == "grep" { 2 } else { 1 }),
+            Err(e) => report(&mut err, name, e, 1),
         }
     }
 
@@ -406,7 +406,7 @@ impl Shell {
                 writeln!(out, "{}", self.cwd.display())?;
             }
             "echo" => writeln!(out, "{}", args.join(" "))?,
-            "cat" | "grep" | "head" | "tail" => {
+            name if is_filter(name) => {
                 return Ok(filters::run(self, name, args, streams, out, err));
             }
             "touch" | "rm" | "rmdir" => return Ok(files::maintain(self, name, args, err)),

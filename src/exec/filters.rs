@@ -7,35 +7,16 @@ use std::{
 
 use super::{Input, Shell, Streams, flags, report};
 
-enum Filter<'a> {
+enum Filter {
     Cat,
     Head(usize),
     Tail(usize),
-    Grep {
-        pattern: &'a [u8],
-        numbered: bool,
-        invert: bool,
-        ignore_case: bool,
-    },
 }
 
-impl<'a> Filter<'a> {
-    fn parse(cmd: &str, args: &'a [String]) -> Option<(Self, &'a [String])> {
+impl Filter {
+    fn parse<'a>(cmd: &str, args: &'a [String]) -> Option<(Self, &'a [String])> {
         match cmd {
             "cat" => Some((Self::Cat, flags(args, "")?.1)),
-            "grep" => {
-                let (options, args) = flags(args, "Finv")?;
-                let (pattern, paths) = args.split_first()?;
-                Some((
-                    Self::Grep {
-                        pattern: pattern.as_bytes(),
-                        numbered: options.contains('n'),
-                        invert: options.contains('v'),
-                        ignore_case: options.contains('i'),
-                    },
-                    paths,
-                ))
-            }
             "head" | "tail" => {
                 let (count, args) = match args {
                     [n, v, rest @ ..] if n == "-n" && v.bytes().all(|b| b.is_ascii_digit()) => {
@@ -57,12 +38,7 @@ impl<'a> Filter<'a> {
         }
     }
 
-    fn process(
-        &self,
-        input: &mut dyn BufRead,
-        out: &mut dyn Write,
-        label: Option<&str>,
-    ) -> io::Result<bool> {
+    fn process(&self, input: &mut dyn BufRead, out: &mut dyn Write) -> io::Result<()> {
         let mut line = Vec::new();
         match *self {
             Self::Cat => {
@@ -93,47 +69,8 @@ impl<'a> Filter<'a> {
                 }
             }
             Self::Tail(_) => (),
-            Self::Grep {
-                pattern,
-                numbered,
-                invert,
-                ignore_case,
-            } => {
-                let mut selected = false;
-                let mut number = 0u64;
-                loop {
-                    line.clear();
-                    if input.read_until(b'\n', &mut line)? == 0 {
-                        break;
-                    }
-                    number += 1;
-                    let body = line
-                        .strip_suffix(b"\r\n")
-                        .or_else(|| line.strip_suffix(b"\n"))
-                        .unwrap_or(&line);
-                    let found = pattern.is_empty()
-                        || body.windows(pattern.len()).any(|part| {
-                            if ignore_case {
-                                part.eq_ignore_ascii_case(pattern)
-                            } else {
-                                part == pattern
-                            }
-                        });
-                    if found != invert {
-                        selected = true;
-                        if let Some(label) = label {
-                            write!(out, "{label}:")?;
-                        }
-                        if numbered {
-                            write!(out, "{number}:")?;
-                        }
-                        out.write_all(&line)?;
-                    }
-                }
-                return Ok(selected);
-            }
         }
-        Ok(true)
+        Ok(())
     }
 }
 
@@ -183,34 +120,30 @@ pub(super) fn run(
     let Some((filter, paths)) = Filter::parse(cmd, args) else {
         let usage = match cmd {
             "cat" => "[--] [FILE...]",
-            "grep" => "[-Finv] [--] PATTERN [FILE...]",
             _ => "[-n N] [--] [FILE]",
         };
         return report(err, cmd, format_args!("usage: {cmd} {usage}"), 2);
     };
-    let error_code = if cmd == "grep" { 2 } else { 1 };
     let output_id = file_id(
         streams
             .output
             .as_ref()
             .map_or_else(|| io::stdout().as_raw_handle(), |f| f.as_raw_handle()),
     );
-    let mut selected = false;
-    let mut failed = false;
+    let mut status = 0;
     for i in 0..paths.len().max(1) {
         let name = paths.get(i).map_or("-", String::as_str);
-        let label = (paths.len() > 1).then_some(name);
         let mut process = |handle: Option<RawHandle>, input: &mut dyn BufRead| {
             if output_id.is_some() && handle.and_then(file_id) == output_id {
                 return Err(io::Error::other("input file is also the output"));
             }
-            filter.process(input, out, label)
+            filter.process(input, out)
         };
         // A sourced script can share one open input file across several
         // commands. Do not lose head's read-ahead before the next command.
         let mut shared = |file: &File| {
             let mut reader = BufReader::new(file);
-            let found = process(Some(file.as_raw_handle()), &mut reader)?;
+            process(Some(file.as_raw_handle()), &mut reader)?;
             if matches!(filter, Filter::Head(_))
                 && !reader.buffer().is_empty()
                 && is_disk(file.as_raw_handle())
@@ -218,7 +151,7 @@ pub(super) fn run(
                 let unread = reader.buffer().len() as i64;
                 reader.get_mut().seek(SeekFrom::Current(-unread))?;
             }
-            Ok(found)
+            Ok(())
         };
         let result = if name == "-" {
             match &streams.input {
@@ -240,19 +173,13 @@ pub(super) fn run(
             File::open(shell.path(name))
                 .and_then(|f| process(Some(f.as_raw_handle()), &mut BufReader::new(f)))
         };
-        match result {
-            Ok(found) => selected |= found,
+        if let Err(e) = result {
             // A short consumer such as head has already received its data.
-            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => break,
-            Err(e) => {
-                failed = true;
-                report(err, cmd, format_args!("{name}: {e}"), error_code);
+            if e.kind() == io::ErrorKind::BrokenPipe {
+                break;
             }
+            status = report(err, cmd, format_args!("{name}: {e}"), 1);
         }
     }
-    if failed {
-        error_code
-    } else {
-        i32::from(cmd == "grep" && !selected)
-    }
+    status
 }
