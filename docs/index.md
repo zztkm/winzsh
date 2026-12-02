@@ -2,23 +2,26 @@
 title: はじめに
 post_slug: index
 og_image: og/index.png
-description: Windows 11 x64 で winzsh をビルドし、最初のコマンドを実行するまでのガイド。
+description: winzsh の特徴と、Windows 11 x64 で GitHub Releases の配布版を起動し、最初のコマンドを試す手順。
 ---
 
 # はじめての winzsh
 
-winzsh は、Windows のパスとネイティブコマンドをそのまま使える対話シェルです。Windows Terminal 上で、履歴・Tab 補完・パイプを使って作業できます。WSL や MSYS は必要ありません。
+winzsh は、Windows のパスとコマンドを bash や zsh に似た操作感で使える、Windows 11 x64 向けの対話シェルです。WSL や MSYS は必要ありません。
 
-## 1. ビルドして起動する
+- **Windows のパスをそのまま入力できます。** `cd "C:\Program Files"` のように、空白のあるパスは引用符で囲むだけです。ドライブ文字や `\\server\share` のような共有フォルダーのパスを書き換える必要はありません。
+- **Windows のコマンドをパイプでつなげます。** たとえば `tasklist.exe | findstr.exe /i explorer.exe` で、実行中のプロセスからエクスプローラーを探せます。
+- **長いコマンドを打ち直さずに済みます。** Tab でコマンド名やパスを補完し、↑ でこのセッションの履歴を呼び戻せます。`cd -` で直前のディレクトリに戻ったり、`alias` でよく使うコマンドに短い名前を付けたりできます。
 
-Windows 11 x64 に rustup と MSVC のビルド環境を用意します。Rust のバージョンはリポジトリの `rust-toolchain.toml` で指定しています。ソースを取得したら、リポジトリのルートで次のコマンドを実行してください。
+bash や zsh と同じスクリプトが動くわけではありません。たとえば `*.txt` のようなワイルドカードは展開しません。
 
-```text
-cargo build --release
-.\target\release\winzsh.exe
-```
+## 1. GitHub Releases からインストールする
 
-作業ディレクトリと `>` が表示されたら起動完了です。Windows Terminal に登録する場合は、プロファイルの「コマンド ライン」に、ビルドした `winzsh.exe` の絶対パスを指定します。
+1. [winzsh の GitHub Releases](https://github.com/zztkm/winzsh/releases) で使いたいバージョンを選びます。「Pre-release」は開発版です。
+2. **Assets** から `winzsh-windows-x64.zip` をダウンロードし、好きなフォルダーに展開します。
+3. 展開した `winzsh.exe` があるフォルダーで PowerShell を開き、`.\winzsh.exe` を実行します。作業ディレクトリと `>` が表示されたら、winzsh にコマンドを入力できます。
+
+Windows Terminal のプロファイルに登録する場合は、「コマンド ライン」に展開した `winzsh.exe` の絶対パスを指定してください。
 
 ## 2. ディレクトリを移動する
 
@@ -46,7 +49,19 @@ cd ~
 
 `-c`、スクリプト、標準入出力をリダイレクトした起動では、起動設定を読み込まず、プロンプトも表示しません。
 
+## AI に手順を聞くときは
+
+次の文をコピーして使えます。
+
+```text
+Windows 11 x64 で winzsh を使いたいです。
+https://github.com/zztkm/winzsh/releases の winzsh-windows-x64.zip を使って、
+ダウンロードから展開、起動、バージョン確認まで案内してください。
+PowerShell で入力するコマンドと、起動後に winzsh で入力するコマンドを分けてください。
+```
+
 ## 次に読む
 
 - [コマンドと構文](commands.html) — コマンドの探し方、変数の展開、パイプとリダイレクト。
 - [対話操作と設定](interactive.html) — Tab 補完や履歴の使い方と、`.winzshrc` による設定。
+- [ソースからビルドする](build.html) — 配布版ではなく、ソースを変更して試したい場合。
