@@ -9,9 +9,36 @@ description: winzsh の特徴と、Windows 11 x64 で GitHub Releases の配布�
 
 winzsh は、Windows のパスとコマンドを bash や zsh に似た操作感で使える、Windows 11 x64 向けの対話シェルです。WSL や MSYS は必要ありません。
 
-- **Windows のパスをそのまま入力できます。** `cd "C:\Program Files"` のように、空白のあるパスは引用符で囲むだけです。ドライブ文字や `\\server\share` のような共有フォルダーのパスを書き換える必要はありません。
-- **Windows のコマンドをパイプでつなげます。** たとえば `tasklist.exe | findstr.exe /i explorer.exe` で、実行中のプロセスからエクスプローラーを探せます。
-- **長いコマンドを打ち直さずに済みます。** Tab でコマンド名やパスを補完し、↑ でこのセッションの履歴を呼び戻せます。`cd -` で直前のディレクトリに戻ったり、`alias` でよく使うコマンドに短い名前を付けたりできます。
+## winzsh の操作例
+
+**Windows のパスで移動する。** 次は `C:\` から始めたときの画面です。空白を含むパスは引用符で囲み、バックスラッシュはそのまま書きます。`cd -` で一つ前の場所に戻ると、プロンプトの現在地も変わります。
+
+```text
+C:\> cd "C:\Program Files"
+C:\Program Files> pwd
+C:\Program Files
+C:\Program Files> cd -
+C:\
+C:\>
+```
+
+**Windows のコマンドをパイプでつなぐ。** `tasklist.exe` が表示するプロセスのうち、`findstr.exe` でエクスプローラーの行だけを取り出します。プロセス ID やメモリ使用量は実行時によって変わります。
+
+```text
+C:\> tasklist.exe | findstr.exe /i explorer.exe
+explorer.exe                  9000 Console                    6    468,016 K
+C:\>
+```
+
+**Tab で補完し、↑ で履歴を呼び戻す。** `wher` まで入力して Tab を押すと `where` と空白が入ります。続けて `cmd.exe` と入力して Enter を押すと、その場所が表示されます。次のプロンプトでは ↑、Enter の順に押すだけで同じコマンドをもう一度実行できます。
+
+```text
+C:\> where cmd.exe
+C:\Windows\System32\cmd.exe
+C:\> where cmd.exe
+C:\Windows\System32\cmd.exe
+C:\>
+```
 
 bash や zsh と同じスクリプトが動くわけではありません。たとえば `*.txt` のようなワイルドカードは展開しません。
 
