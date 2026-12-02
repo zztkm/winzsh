@@ -320,6 +320,162 @@ fn ls_preserves_names_order_and_failures_across_operands() {
     assert_eq!(text(&output.stdout), "a dir\\\nz file\n日本語\n");
 }
 
+// Directory junctions do not require the symbolic-link privilege.
+fn fixture_junction(f: &Fixture) {
+    let output = Command::new("cmd.exe")
+        .current_dir(f.root())
+        .args(["/d", "/c", "mklink", "/J", r"bin\link", "空白 日本語"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn copies_moves_and_renames_without_external_tools() {
+    let f = Fixture::new();
+    let output = f.run(r#"which cp mv && cd "空白 日本語\" && mkdir -p src\empty && echo 本文 > "src\元 メモ" && cp -r src "写し 一式" && mv "写し 一式\元 メモ" -note && cp -- -note src && mv -- -note renamed && mv "写し 一式" src"#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(text(&output.stdout), "cp: builtin\nmv: builtin\n");
+    let cwd = f.root().join("空白 日本語");
+    assert_eq!(
+        fs::read(cwd.join("src/-note")).unwrap(),
+        fs::read(cwd.join("renamed")).unwrap()
+    );
+    assert!(cwd.join("src/写し 一式/empty").is_dir());
+    assert!(!cwd.join("-note").exists());
+    assert!(
+        f.run(r#"cd "空白 日本語" && mkdir many && cp src\-note renamed many"#)
+            .status
+            .success()
+    );
+    assert!(cwd.join("many/-note").is_file());
+    assert!(cwd.join("many/renamed").is_file());
+}
+
+#[test]
+fn transfers_do_not_clobber_aliases_merge_directories_or_recurse_into_the_source() {
+    let f = Fixture::new();
+    fs::write(f.root().join("a"), b"original").unwrap();
+    fs::hard_link(f.root().join("a"), f.root().join("alias")).unwrap();
+    fs::write(f.root().join("b"), b"keep").unwrap();
+    for script in [
+        "cp a a",
+        "cp a alias",
+        "cp a b",
+        "mv a b",
+        "cp bin other",
+        "cp -r bin BIN",
+        "mv bin bin",
+        "cp a b missing",
+        r"mv a missing\",
+        r"cp a missing\.",
+    ] {
+        let output = f.run(script);
+        assert_eq!(output.status.code(), Some(1), "{script}: {output:?}");
+        assert!(!output.stderr.is_empty());
+    }
+    assert_eq!(fs::read(f.root().join("a")).unwrap(), b"original");
+    assert_eq!(fs::read(f.root().join("b")).unwrap(), b"keep");
+    assert!(!f.root().join("bin/bin").exists());
+    assert!(!f.root().join("missing").exists());
+    for script in ["cp", "mv a", "cp -x a b"] {
+        assert_eq!(f.run(script).status.code(), Some(2));
+    }
+}
+
+#[test]
+fn recursive_copy_rejects_junctions_and_leaves_the_source_alone() {
+    let f = Fixture::new();
+    let link = f.root().join("bin/link");
+    fixture_junction(&f);
+    for script in [
+        r"cp -r bin backup",
+        r"cp local.exe bin\link",
+        r"mv bin\link renamed",
+    ] {
+        assert_eq!(f.run(script).status.code(), Some(1), "{script}");
+    }
+    assert!(link.is_dir());
+    assert!(!f.root().join("空白 日本語/local.exe").exists());
+    assert!(!f.root().join("backup").exists());
+}
+
+#[test]
+fn touch_updates_timestamps_without_truncating_or_creating_with_c() {
+    let f = Fixture::new();
+    let cwd = f.root().join("空白 日本語");
+    let path = cwd.join("-ログ");
+    fs::write(&path, b"keep").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(std::time::SystemTime::UNIX_EPOCH)
+        .unwrap();
+    let output = f.run(r#"which touch rm rmdir && cd "空白 日本語\" && touch -c absent && touch -- -ログ new && touch ."#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        text(&output.stdout),
+        "touch: builtin\nrm: builtin\nrmdir: builtin\n"
+    );
+    assert!(path.metadata().unwrap().modified().unwrap() > std::time::SystemTime::UNIX_EPOCH);
+    assert_eq!(fs::read(path).unwrap(), b"keep");
+    assert!(!cwd.join("absent").exists());
+    assert_eq!(fs::read(cwd.join("new")).unwrap(), b"");
+}
+
+#[test]
+fn removal_continues_after_errors_but_protects_directories_and_shell_cwd() {
+    let f = Fixture::new();
+    assert!(
+        f.run(r#"mkdir -p "作業\child" && touch -- -note"#)
+            .status
+            .success()
+    );
+    for script in [
+        r"rm 作業",
+        r"rmdir 作業",
+        r"cd 作業 && rm -r .",
+        r"cd 作業\child && rm -r ..",
+        r"cd 作業\child && rm -r ..\..\作業",
+        r"rmdir local.exe",
+        r#"rm -rf """#,
+    ] {
+        let output = f.run(script);
+        assert_eq!(output.status.code(), Some(1), "{script}: {output:?}");
+        assert!(!output.stderr.is_empty());
+        assert!(f.root().join("作業/child").is_dir());
+    }
+    let output = f.run("rm -- missing -note");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("missing"));
+    assert!(!f.root().join("-note").exists());
+    assert!(
+        f.run(r"rm -f && rm -f missing && rmdir 作業\child && rm -r 作業")
+            .status
+            .success()
+    );
+    assert!(!f.root().join("作業").exists());
+    for script in ["rm", "rm -x local.exe", "touch -x new", "rmdir"] {
+        assert_eq!(f.run(script).status.code(), Some(2));
+    }
+}
+
+#[test]
+fn removing_a_junction_or_tree_never_removes_the_target_contents() {
+    let f = Fixture::new();
+    let sentinel = f.root().join("空白 日本語/keep");
+    fs::write(&sentinel, b"keep").unwrap();
+    for script in [r"rm bin\link", r"rmdir bin\link", "rm -rf bin"] {
+        fixture_junction(&f);
+        assert_eq!(f.run(r"touch bin\link").status.code(), Some(1));
+        let output = f.run(script);
+        assert!(output.status.success(), "{script}: {output:?}");
+        assert!(!f.root().join("bin/link").exists());
+        assert_eq!(fs::read(&sentinel).unwrap(), b"keep");
+    }
+}
+
 #[test]
 fn mkdir_creates_directories_relative_to_the_shell_cwd() {
     let f = Fixture::new();
@@ -722,6 +878,114 @@ fn clear_is_silent_on_redirected_output() {
     let output = f.run("clear extra");
     assert_eq!(output.status.code(), Some(2));
     assert!(text(&output.stderr).contains("usage: clear"));
+}
+
+#[test]
+fn daily_workflow_needs_no_path_entries() {
+    let f = Fixture::new();
+    let output = f.run(r#"unset PATH && which cat head tail && mkdir 作業 && cd 作業 && touch メモ && echo TODO: 確認 > メモ && echo 完了 >> メモ && cp メモ 控え && mv 控え 履歴 && cat 履歴 | head -n 1 && tail -n 1 履歴 && rm メモ 履歴 && cd .. && rmdir 作業"#);
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        text(&output.stdout),
+        "cat: builtin\nhead: builtin\ntail: builtin\nTODO: 確認\n完了\n"
+    );
+    assert!(!f.root().join("作業").exists());
+}
+
+#[test]
+fn filters_keep_bytes_line_endings_and_unterminated_last_lines() {
+    let f = Fixture::new();
+    let input = b"A\xff\r\n\nb\0.c";
+    fs::write(f.root().join("-data"), input).unwrap();
+    fs::write(f.root().join("空白 日本語/末尾"), b"!").unwrap();
+    let output = f.run(r#"cat -- -data - "空白 日本語\末尾" < "空白 日本語\末尾""#);
+    assert_eq!(output.stdout, [input.as_slice(), b"!!"].concat());
+    assert_eq!(f.run("head -n 2 -- -data").stdout, b"A\xff\r\n\n");
+    assert_eq!(f.run("tail -n 1 -- -data").stdout, b"b\0.c");
+    for cmd in ["head", "tail"] {
+        assert_eq!(f.run(&format!("{cmd} -- -data")).stdout, input);
+        assert!(f.run(&format!("{cmd} -n 0 -- -data")).stdout.is_empty());
+        for args in [
+            "-n",
+            "-n -1",
+            "-n 2x",
+            "-n 99999999999999999999999999999",
+            "one two",
+        ] {
+            assert_eq!(f.run(&format!("{cmd} {args}")).status.code(), Some(2));
+        }
+    }
+}
+
+#[test]
+fn grep_is_only_resolved_as_an_external_command() {
+    let f = Fixture::new();
+    assert_eq!(f.run("grep").status.code(), Some(127));
+    fs::write(f.root().join("bin/grep.exe"), probe()).unwrap();
+    let output = f.run("which grep && grep exit 23");
+    assert_eq!(output.status.code(), Some(23));
+    assert_eq!(
+        Path::new(text(&output.stdout).trim_end()),
+        f.root().join("bin/grep.EXE")
+    );
+}
+
+#[test]
+fn filters_honor_stdin_ownership_and_stop_on_a_short_consumer() {
+    let f = Fixture::new();
+    fs::write(f.root().join("script"), "cat\necho ok\n").unwrap();
+    let output = f
+        .command()
+        .stdin(fs::File::open(f.root().join("script")).unwrap())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"ok\n");
+
+    fs::write(f.root().join("data"), b"match\r\n".repeat(32768)).unwrap();
+    let output = f
+        .command()
+        .args(["-c", "cat | head -n 1"])
+        .stdin(fs::File::open(f.root().join("data")).unwrap())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"match\r\n");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn head_leaves_shared_file_input_positioned_at_the_next_line() {
+    let f = Fixture::new();
+    fs::write(f.root().join("script"), "head -n 1\ncat\n").unwrap();
+    fs::write(f.root().join("data"), b"one\r\ntwo\nthree").unwrap();
+    let source = f.run("source script < data");
+    let inherit = f
+        .command()
+        .arg("script")
+        .stdin(fs::File::open(f.root().join("data")).unwrap())
+        .output()
+        .unwrap();
+    for output in [source, inherit] {
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"one\r\ntwo\nthree");
+    }
+}
+
+#[test]
+fn a_filter_rejects_appending_to_a_hard_link_of_its_input() {
+    let f = Fixture::new();
+    fs::write(f.root().join("data"), b"once\n").unwrap();
+    fs::hard_link(f.root().join("data"), f.root().join("alias")).unwrap();
+    // A bounded filter exercises the common check without risking an infinite
+    // self-copy should the guard ever regress.
+    for input in ["data", "< data"] {
+        let output = f.run(&format!("head -n 1 {input} >> alias"));
+        assert_eq!(output.status.code(), Some(1));
+        assert!(text(&output.stderr).contains("also the output"));
+    }
+    assert_eq!(fs::read(f.root().join("data")).unwrap(), b"once\n");
 }
 
 #[test]

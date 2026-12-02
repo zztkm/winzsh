@@ -75,6 +75,10 @@ def check(root, exe, probe_source):
             expect("resumed", b"ok\n", "echo wrong > stale\x03echo ok > resumed\r")
             if (root / "stale").exists():
                 raise RuntimeError("canceled input was executed")
+            # cat inherits the console as a data source; Ctrl+C must return to
+            # the editor rather than copying the next command into its output.
+            expect("cat-data", b"line\r\n", "cat > cat-data || echo stopped > cat-stopped\rline\r")
+            expect("cat-stopped", b"stopped\n", "\x03")
             expect("child", b"child-ready\n", "probe wait > child || echo stopped > interrupted\r")
             expect("interrupted", b"stopped\n", "\x03")
             # Same suffix and marker length throughout. Includes key handling,

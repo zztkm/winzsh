@@ -244,6 +244,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_builtin_is_offered_without_external_tools() {
+        let mut shell = Shell::new().unwrap();
+        shell.env.insert("PATH".into(), String::new());
+        let all = Completion::new("", 0, &shell).unwrap();
+        for name in BUILTINS {
+            assert!(
+                all.variants
+                    .iter()
+                    .any(|(word, _)| word == &format!("{name} ")),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn escapes_completion_as_one_literal_word() {
         let value = r#".\日本 語\a'$NAME&b\"#;
         let quoted = quote_word(value);
