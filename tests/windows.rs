@@ -844,6 +844,66 @@ fn script_diagnostics_locate_the_failing_input_without_changing_execution() {
 }
 
 #[test]
+fn self_update_cli_rejects_unknown_arguments_and_preserves_script_mode() {
+    let f = Fixture::new();
+    for args in [
+        &["self", "unknown"][..],
+        &["self", "update", "--other"],
+        &["self", "update", "--check", "extra"],
+    ] {
+        let output = f.command().args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(text(&output.stderr).contains("winzsh self update [--check]"));
+    }
+    fs::write(f.root().join("self"), "echo script").unwrap();
+    for args in [&["self"][..], &["--", "self"]] {
+        assert_eq!(f.command().args(args).output().unwrap().stdout, b"script\n");
+    }
+}
+
+#[test]
+fn self_update_from_fixture_releases_replaces_a_running_exe() {
+    let f = Fixture::new();
+    let dir = f.root().join("空白 日本語").join("shell's [copy] & test");
+    fs::create_dir(&dir).unwrap();
+    let target = dir.join("renamed.exe");
+    fs::write(&target, probe()).unwrap();
+    let old_process = Command::new(&target)
+        .arg("copy")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/self-update.ps1"))
+        .arg(&target)
+        .arg(env!("CARGO_BIN_EXE_winzsh"))
+        .arg(env!("CARGO_PKG_VERSION"))
+        .output()
+        .unwrap();
+    assert!(old_process.wait_with_output().unwrap().status.success());
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        Command::new(&target)
+            .arg("--version")
+            .output()
+            .unwrap()
+            .stdout,
+        format!("winzsh {}\n", env!("CARGO_PKG_VERSION")).as_bytes()
+    );
+}
+
+#[test]
 fn version_reports_the_package_version() {
     let f = Fixture::new();
     let output = f.run("which version && version > current.txt");

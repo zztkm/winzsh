@@ -18,6 +18,8 @@ winzsh は [CalVer](https://calver.org/) の `YYYY.MM.MICRO` 形式を使いま�
 
 [GitHub Releases](https://github.com/zztkm/winzsh/releases) から `winzsh-windows-x64.zip` をダウンロードし、展開して `winzsh.exe` を起動できます。
 
+インストール後は `winzsh self update --check` で更新を確認し、`winzsh self update` で起動した実行ファイルを更新できます。正式版からは正式版のみ、開発版からは開発版と正式版が対象です。更新後は winzsh を起動し直してください。バックアップから戻す手順は[マニュアル](https://zztkm.github.io/winzsh/)を参照してください。
+
 プレリリースも正式版も、次の順序で公開します。
 
 1. `Cargo.toml` と `Cargo.lock` のバージョンを更新する PR を `main` にマージします。未マージの PR の先端にはタグを付けません。

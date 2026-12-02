@@ -4,6 +4,8 @@ mod console;
 mod exec;
 mod state;
 mod syntax;
+mod system;
+mod update;
 
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]
@@ -29,6 +31,7 @@ enum Mode {
     Stdin { rc: bool },
     Help,
     Version,
+    SelfUpdate { check: bool },
 }
 
 fn mode() -> Result<Mode, &'static str> {
@@ -39,6 +42,21 @@ fn mode() -> Result<Mode, &'static str> {
             Some("--no-rc") => rc = false,
             Some("-h" | "--help") => return Ok(Mode::Help),
             Some("--version") => return Ok(Mode::Version),
+            Some("self") => {
+                let Some(subcommand) = args.next() else {
+                    return Ok(Mode::Script(arg));
+                };
+                let usage = "usage: winzsh self update [--check]";
+                if subcommand != "update" {
+                    return Err(usage);
+                }
+                let check = match args.next() {
+                    None => false,
+                    Some(flag) if flag == "--check" && args.next().is_none() => true,
+                    _ => return Err(usage),
+                };
+                return Ok(Mode::SelfUpdate { check });
+            }
             Some("--builtin-filter") => {
                 let args = args
                     .map(|s| s.into_string().map_err(|_| "expected Unicode arguments"))
@@ -145,7 +163,7 @@ fn run() -> Result<i32, (i32, String)> {
     let mode = mode().map_err(|e| (2, e.into()))?;
     if matches!(mode, Mode::Help) {
         println!(
-            "Usage: winzsh [--no-rc] [-c COMMAND | SCRIPT]\n       winzsh --version\nCommands are read from stdin if no command or script is given."
+            "Usage: winzsh [--no-rc] [-c COMMAND | SCRIPT]\n       winzsh --version\n       winzsh self update [--check]\nCommands are read from stdin if no command or script is given."
         );
         return Ok(0);
     }
@@ -153,10 +171,13 @@ fn run() -> Result<i32, (i32, String)> {
         println!("{VERSION_LINE}");
         return Ok(0);
     }
+    if let Mode::SelfUpdate { check } = mode {
+        return update::run(check).map_err(|e| (1, format!("self update: {e}")));
+    }
     let mut shell = Shell::new().map_err(|e| (1, e.to_string()))?;
     let streams = Streams::default();
     match mode {
-        Mode::Help | Mode::Version => unreachable!(),
+        Mode::Help | Mode::Version | Mode::SelfUpdate { .. } => unreachable!(),
         Mode::Filter(args) => return Ok(shell.builtin(&args, &streams)),
         Mode::Command(command) => run_reader(&mut shell, command.as_bytes(), &streams, "-c"),
         Mode::Script(script) => run_file(&mut shell, Path::new(&script), &streams),

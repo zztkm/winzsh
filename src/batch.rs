@@ -1,34 +1,9 @@
 use std::{
-    ffi::OsString,
     io,
-    os::windows::{
-        ffi::{OsStrExt, OsStringExt},
-        process::CommandExt,
-    },
-    path::{Component, Path, PathBuf, Prefix},
+    os::windows::{ffi::OsStrExt, process::CommandExt},
+    path::{Component, Path, Prefix},
     process::Command,
 };
-
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn GetSystemDirectoryW(buffer: *mut u16, size: u32) -> u32;
-}
-
-fn system_cmd() -> io::Result<PathBuf> {
-    let mut buffer = vec![0; 260];
-    loop {
-        // The buffer is writable for the stated number of UTF-16 code units.
-        let len = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
-        if len == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let len = len as usize;
-        if len < buffer.len() {
-            return Ok(PathBuf::from(OsString::from_wide(&buffer[..len])).join("cmd.exe"));
-        }
-        buffer.resize(len, 0);
-    }
-}
 
 pub fn is_extension(ext: &str) -> bool {
     ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat")
@@ -99,7 +74,7 @@ pub fn command(path: &Path, args: &[String], cwd: &Path) -> io::Result<Command> 
     }
     line.push('"');
 
-    let interpreter = system_cmd()?;
+    let interpreter = crate::system::directory()?.join("cmd.exe");
     // Count the quoted executable name and separating space as well; don't
     // pass a command line that cmd.exe might truncate.
     if interpreter.as_os_str().encode_wide().count() + 3 + line.encode_utf16().count() > 8191 {

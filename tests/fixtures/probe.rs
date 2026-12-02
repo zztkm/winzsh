@@ -61,6 +61,7 @@ fn main() {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
         None => prompt(),
+        Some("--version") => println!("winzsh 2000.1.0-dev"),
         Some("hold") => hold(),
         Some("argv") => {
             println!("{}", env::current_dir().unwrap().display());
