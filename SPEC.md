@@ -6,6 +6,12 @@ winzsh は、zsh / bash の操作感を持ちながら、Windows のパスやネ
 
 初期対象は Windows 11 x64。Rust の標準ライブラリを基本とし、必要な箇所だけ Win32 API を使う。外部クレートや WSL / MSYS に依存せず、`winzsh.exe` 単体での配布を目指す。ターミナル自体は実装しない。
 
+## 自己更新
+
+`winzsh self update [--check]` はシェルや起動設定をロードせずに公式 GitHub Releases を確認する。正式版からは正式版のみ、開発版からは両方を対象に、CalVer 順で現在より新しい最大のバージョンを選ぶ。同じ番号では `-dev` < `-dev.1` < `-dev.2` < … < 正式版とする。更新なしと確認のみは終了コード 0、取得・検証・差し替え失敗は非ゼロ。通常起動では更新を確認しない。
+
+更新時は `winzsh-windows-x64.zip` の GitHub Release asset の SHA-256 を照合し、ルートの `winzsh.exe` だけを取り出して `--version` を確認する。起動した実行ファイルと同じフォルダーに旧版のバックアップを残して差し替える。起動中のシェルやユーザー設定は変更しない。
+
 ## コマンドと対話操作
 
 - `cd "C:\Program Files"` や `cd "\\server\share"` のように Windows のパスをそのまま書ける。`\` はエスケープ文字にしない。`cd D:\work` はドライブも切り替える。
