@@ -8,6 +8,8 @@ use std::{
 };
 
 mod support;
+#[path = "../src/system.rs"]
+mod system;
 use support::{Temp, probe};
 
 struct Fixture(Temp);
@@ -873,14 +875,9 @@ fn self_update_from_fixture_releases_replaces_a_running_exe() {
         .stdin(Stdio::piped())
         .spawn()
         .unwrap();
-    let output = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-        ])
+    let output = system::windows_powershell()
+        .unwrap()
+        .args(["-ExecutionPolicy", "Bypass", "-File"])
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/self-update.ps1"))
         .arg(&target)
         .arg(env!("CARGO_BIN_EXE_winzsh"))

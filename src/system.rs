@@ -1,8 +1,19 @@
-use std::{ffi::OsString, io, os::windows::ffi::OsStringExt, path::PathBuf};
+use std::{ffi::OsString, io, os::windows::ffi::OsStringExt, path::PathBuf, process::Command};
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetSystemDirectoryW(buffer: *mut u16, size: u32) -> u32;
+}
+
+pub fn windows_powershell() -> io::Result<Command> {
+    let home = directory()?.join(r"WindowsPowerShell\v1.0");
+    let mut command = Command::new(home.join("powershell.exe"));
+    // Do not inherit PowerShell 7 or user modules when starting Windows PowerShell.
+    command
+        .current_dir(&home)
+        .env("PSModulePath", home.join("Modules"))
+        .args(["-NoLogo", "-NoProfile", "-NonInteractive"]);
+    Ok(command)
 }
 
 pub fn directory() -> io::Result<PathBuf> {
