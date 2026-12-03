@@ -5,7 +5,7 @@ og_image: og/index.png
 description: winzsh の特徴と、Windows 11 x64 で GitHub Releases の配布版を起動し、最初のコマンドを試す手順。
 ---
 
-# はじめての winzsh
+# はじめに
 
 winzsh は、Windows のパスとコマンドを bash や zsh に似た操作感で使える、Windows 11 x64 向けの対話シェルです。WSL や MSYS は必要ありません。
 
