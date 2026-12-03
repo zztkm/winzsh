@@ -9,6 +9,8 @@ description: winzsh の特徴と、Windows 11 x64 で GitHub Releases の配布�
 
 winzsh は、Windows のパスとコマンドを bash や zsh に似た操作感で使える、Windows 11 x64 向けの対話シェルです。WSL や MSYS は必要ありません。
 
+![winzsh で ls と git status を実行した画面](winzsh-screenshot.png)
+
 ## winzsh の操作例
 
 **Windows のパスで移動する。** 次は `C:\` から始めたときの画面です。空白を含むパスは引用符で囲み、バックスラッシュはそのまま書きます。`cd -` で一つ前の場所に戻ると、プロンプトの現在地も変わります。

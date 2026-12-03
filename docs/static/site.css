@@ -75,6 +75,7 @@ a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .chapters [aria-current] { border-color: var(--accent); background: var(--panel); font-weight: bold; }
 .eyebrow { color: var(--accent); font-family: Consolas, monospace; letter-spacing: .16em; }
 main { min-width: 0; overflow-wrap: anywhere; }
+main img { max-width: 100%; height: auto; }
 h1, h2, h3 { line-height: 1.4; }
 h1 { margin: 0 0 1rem; font-size: clamp(2rem, 4vw, 3rem); letter-spacing: -.035em; }
 h1 + p { font-size: 1.1rem; }
