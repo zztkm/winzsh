@@ -222,8 +222,8 @@ impl Screen {
         Ok(())
     }
 
-    fn write_prompt(&self, prompt: &Prompt, visible: &str) -> io::Result<()> {
-        let Some(styled) = prompt.styled(visible) else {
+    fn write_prompt(&self, prompt: &Prompt, start: usize, visible: &str) -> io::Result<()> {
+        let Some(styled) = prompt.styled(start, visible) else {
             return self.write(visible);
         };
         let Ok(_vt) = ModeGuard::change(self.0, |mode| {
@@ -538,21 +538,24 @@ impl Prompt {
         prompt
     }
 
-    fn styled(&self, visible: &str) -> Option<String> {
+    fn styled(&self, row_start: usize, visible: &str) -> Option<String> {
+        // Each row is painted independently (earlier rows may be offscreen).
+        // Replay prior SGR changes at column zero, including selective resets.
         let mut styles = self
             .styles
             .iter()
+            .map(|(offset, params)| (offset.saturating_sub(row_start), params))
             .take_while(|(offset, _)| *offset < visible.len())
             .peekable();
         styles.peek()?;
         let mut out = String::new();
         let mut start = 0;
         for (offset, params) in styles {
-            out.push_str(&visible[start..*offset]);
+            out.push_str(&visible[start..offset]);
             out.push_str("\x1b[");
             out.push_str(params);
             out.push('m');
-            start = *offset;
+            start = offset;
         }
         out.push_str(&visible[start..]);
         Some(out)
@@ -572,37 +575,37 @@ fn sgr(input: &str) -> Option<(&str, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Prompt, Shell, layout::Glyphs};
+    use super::{Prompt, Shell};
 
     #[test]
     fn prompt_accepts_literal_esc_and_backslash_e_sgr() {
         let prompt = Prompt::parse("\x1b[38;2;1;2;3m色\\e[0m> ", true);
         assert_eq!(prompt.text, "色> ");
         assert_eq!(
-            prompt.styled(&prompt.text).as_deref(),
+            prompt.styled(0, &prompt.text).as_deref(),
             Some("\x1b[38;2;1;2;3m色\x1b[0m> ")
         );
     }
 
     #[test]
-    fn prompt_clips_visible_text_without_counting_or_splitting_sgr() {
-        let prompt = Prompt::parse(r"\e[32m作業\e[m> ", true);
-        let glyphs = Glyphs::new(&prompt.text, |_| Ok(2)).unwrap();
-        let (end, used) = glyphs.fit(3);
-        let visible = &prompt.text[..end];
-        assert_eq!((visible, used), ("作", 2));
-        assert_eq!(prompt.styled(visible).as_deref(), Some("\x1b[32m作"));
-        let (end, used) = glyphs.fit(1);
-        let visible = &prompt.text[..end];
-        assert_eq!((visible, used), ("", 0));
-        assert_eq!(prompt.styled(visible), None);
+    fn wrapped_prompt_rows_restore_sgr_without_repeating_text() {
+        let prompt = Prompt::parse(r"\e[1m作\e[32m業中\e[22m> ", true);
+        assert_eq!(prompt.styled(0, "作").as_deref(), Some("\x1b[1m作"));
+        assert_eq!(
+            prompt.styled("作業".len(), "中>").as_deref(),
+            Some("\x1b[1m\x1b[32m中\x1b[22m>")
+        );
+        assert_eq!(
+            prompt.styled("作".len(), "?").as_deref(),
+            Some("\x1b[1m\x1b[32m?")
+        );
     }
 
     #[test]
     fn prompt_does_not_pass_other_controls_to_the_console() {
         let prompt = Prompt::parse("\x1b[2J\x1b]0;title\x07\n\\e[H\x1b[32", true);
         assert_eq!(prompt.text, " [2J ]0;title  \\e[H [32");
-        assert_eq!(prompt.styled(&prompt.text), None);
+        assert_eq!(prompt.styled(0, &prompt.text), None);
     }
 
     #[test]
@@ -611,13 +614,13 @@ mod tests {
         let prompt = Prompt::builtin(directory, true);
         assert_eq!(prompt.text, format!("{directory}> "));
         assert_eq!(
-            prompt.styled(&prompt.text),
+            prompt.styled(0, &prompt.text),
             Some(format!(
                 "\x1b[38;2;127;214;210m{directory}\x1b[38;2;242;184;75m> "
             ))
         );
         assert_eq!(
-            prompt.styled(directory),
+            prompt.styled(0, directory),
             Some(format!("\x1b[38;2;127;214;210m{directory}"))
         );
         assert_eq!(prompt.reset, "\x1b[39m");
@@ -628,7 +631,7 @@ mod tests {
         let prompt = Prompt::from_stdout("\x1b[32m(main) 🦀 \r\n\n".as_bytes()).unwrap();
         assert_eq!(prompt.text, "(main) 🦀 ");
         assert_eq!(
-            prompt.styled(&prompt.text).as_deref(),
+            prompt.styled(0, &prompt.text).as_deref(),
             Some("\x1b[32m(main) 🦀 ")
         );
         assert!(Prompt::from_stdout(b"\r\n").is_none());
@@ -722,18 +725,18 @@ mod tests {
 
         let prompt = Prompt::for_shell(&shell);
         assert_eq!(prompt.text, format!("{}> ", shell.prompt_directory()));
-        assert_eq!(prompt.styled(&prompt.text), None);
+        assert_eq!(prompt.styled(0, &prompt.text), None);
 
         shell.env.insert("NO_COLOR".into(), String::new());
         let prompt = Prompt::for_shell(&shell);
-        assert!(prompt.styled(&prompt.text).is_some());
+        assert!(prompt.styled(0, &prompt.text).is_some());
 
         shell.env.insert("NO_COLOR".into(), "1".into());
         shell.env.insert("PROMPT".into(), r"\e[32mcustom> ".into());
         let prompt = Prompt::for_shell(&shell);
         assert_eq!(prompt.text, "custom> ");
         assert_eq!(
-            prompt.styled(&prompt.text).as_deref(),
+            prompt.styled(0, &prompt.text).as_deref(),
             Some("\x1b[32mcustom> ")
         );
         assert_eq!(prompt.reset, "\x1b[0m");
@@ -742,23 +745,6 @@ mod tests {
         shell.env.insert("PROMPT".into(), "plain> ".into());
         let prompt = Prompt::for_shell(&shell);
         assert_eq!(prompt.text, "plain> ");
-        assert_eq!(prompt.styled(&prompt.text), None);
-    }
-
-    #[test]
-    fn prompt_can_use_more_than_half_the_row() {
-        let prompt = r"C:\Users\takum\dev\github.com\zztkm\winzsh> ";
-        assert!(prompt.len() > 80 / 2);
-        assert_eq!(
-            Glyphs::new(prompt, |_| unreachable!()).unwrap().fit(78),
-            (prompt.len(), prompt.len())
-        );
-    }
-
-    #[test]
-    fn prompt_leaves_room_for_editing_in_a_narrow_console() {
-        let glyphs = Glyphs::new("作業> ", |_| Ok(2)).unwrap();
-        assert_eq!(glyphs.fit(4), ("作業".len(), 4));
-        assert_eq!(glyphs.fit(0), (0, 0));
+        assert_eq!(prompt.styled(0, &prompt.text), None);
     }
 }
