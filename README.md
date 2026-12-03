@@ -6,7 +6,7 @@ Windows zztkm shell.
 
 Windows のパスとネイティブコマンドをそのまま扱える、Windows 11 x64 向けの対話シェルです。
 
-![winzsh の実行画面](assets/winzsh-screenshot.png)
+![winzsh の実行画面](docs/static/winzsh-screenshot.png)
 
 ## バージョニング
 
