@@ -80,22 +80,11 @@ impl Glyphs {
         let i = self.0.partition_point(|&(byte, _)| byte < row.start);
         // The whole grapheme cannot fit even on its own row. Never send
         // overflowing text to WriteConsoleW with automatic wrapping disabled.
-        if self.0[i].1 > width {
+        if !row.is_empty() && self.0[i].1 > width {
             "?"
         } else {
             &line[row.clone()]
         }
-    }
-
-    pub fn fit(&self, width: usize) -> (usize, usize) {
-        let mut used = 0;
-        for &(byte, cells) in &self.0 {
-            if used + cells > width {
-                return (byte, used);
-            }
-            used += cells;
-        }
-        (self.0.last().unwrap().0, used)
     }
 }
 
@@ -105,11 +94,31 @@ pub(super) struct Layout {
 }
 
 impl Layout {
-    pub fn wrap(glyphs: &Glyphs, cursor: usize, prompt_cols: usize, width: usize) -> Self {
+    pub fn wrap(glyphs: &Glyphs, cursor: usize, width: usize) -> Self {
+        Self::from_cells(glyphs.0.iter().copied(), cursor, width)
+    }
+
+    // Row offsets refer to prompt + line, but keep the grapheme boundary
+    // between the read-only prompt and the independently editable command.
+    pub fn input(prompt: &Glyphs, line: &Glyphs, cursor: usize, width: usize) -> Self {
+        let (&(len, _), prefix) = prompt.0.split_last().unwrap();
+        let cells = prefix
+            .iter()
+            .copied()
+            .chain(line.0.iter().map(|&(byte, cells)| (len + byte, cells)));
+        Self::from_cells(cells, len + cursor, width)
+    }
+
+    fn from_cells(
+        cells: impl Iterator<Item = (usize, usize)>,
+        cursor: usize,
+        width: usize,
+    ) -> Self {
         let mut rows = Vec::new();
-        let mut caret = (0, prompt_cols);
-        let (mut start, mut col) = (0, prompt_cols);
-        for &(byte, cells) in &glyphs.0 {
+        let mut caret = (0, 0);
+        let (mut start, mut col, mut end) = (0, 0, 0);
+        for (byte, cells) in cells {
+            end = byte;
             // The sentinel also wraps after an exact fit: the insertion point
             // needs a cell of its own even if there's no more text to display.
             if col == width || (col + cells > width && (col != 0 || start != byte)) {
@@ -122,7 +131,7 @@ impl Layout {
             }
             col += cells.min(width);
         }
-        rows.push(start..glyphs.0.last().unwrap().0);
+        rows.push(start..end);
         Self { rows, caret }
     }
 
@@ -151,6 +160,8 @@ mod tests {
     #[test]
     fn wraps_before_a_wide_glyph_without_splitting_the_command() {
         let line = "ab日本é";
+        let display = format!(">{line}");
+        let prompt = glyphs(">");
         let glyphs = glyphs(line);
         // The prompt takes one cell. After 'ab', only one column remains.
         for (prefix, caret) in [
@@ -161,11 +172,32 @@ mod tests {
             ("ab日本", (2, 0)),
             (line, (2, 1)),
         ] {
-            let layout = Layout::wrap(&glyphs, prefix.len(), 1, 4);
-            let rows: Vec<_> = layout.rows.iter().map(|r| &line[r.clone()]).collect();
-            assert_eq!(rows, ["ab", "日本", "é"]);
+            let layout = Layout::input(&prompt, &glyphs, prefix.len(), 4);
+            let rows: Vec<_> = layout.rows.iter().map(|r| &display[r.clone()]).collect();
+            assert_eq!(rows, [">ab", "日本", "é"]);
             assert_eq!(layout.caret, caret, "{prefix}");
         }
+    }
+
+    #[test]
+    fn long_prompt_wraps_even_before_typing() {
+        let display = "abc日本> ";
+        let prompt = glyphs(display);
+        let line = glyphs("");
+        for (width, expected, caret) in [
+            (10, vec![display], (0, 9)),
+            (9, vec![display, ""], (1, 0)),
+            (4, vec!["abc", "日本", "> "], (2, 2)),
+            (3, vec!["abc", "日", "本>", " "], (3, 1)),
+        ] {
+            let layout = Layout::input(&prompt, &line, 0, width);
+            let rows: Vec<_> = layout.rows.iter().map(|r| &display[r.clone()]).collect();
+            assert_eq!(rows, expected);
+            assert_eq!(layout.caret, caret);
+        }
+        let layout = Layout::input(&prompt, &glyphs("日a"), "日".len(), 4);
+        assert_eq!(layout.caret, (3, 0));
+        assert_eq!(layout.first_visible(0, 2), 2);
     }
 
     #[test]
@@ -179,7 +211,7 @@ mod tests {
         assert_eq!(glyphs.shift(line.len(), -1), emoji);
         assert_eq!(glyphs.shift(line.len(), -10), 0);
         assert_eq!(glyphs.shift(0, 10), line.len());
-        let layout = Layout::wrap(&glyphs, emoji, 0, 3);
+        let layout = Layout::wrap(&glyphs, emoji, 3);
         assert_eq!(layout.rows, [0..emoji, emoji..line.len()]);
         assert_eq!(layout.caret, (1, 0));
     }
@@ -188,12 +220,12 @@ mod tests {
     fn exact_fit_reserves_a_caret_cell_and_resize_rewraps() {
         let glyphs = glyphs("abc日本語");
         let end = "abc日本語".len();
-        let narrow = Layout::wrap(&glyphs, end, 0, 3);
+        let narrow = Layout::wrap(&glyphs, end, 3);
         assert_eq!(narrow.caret, (3, 2));
         assert_eq!(narrow.first_visible(0, 2), 2);
-        let home = Layout::wrap(&glyphs, 0, 0, 3);
+        let home = Layout::wrap(&glyphs, 0, 3);
         assert_eq!(home.first_visible(2, 2), 0);
-        let wide = Layout::wrap(&glyphs, end, 0, 9);
+        let wide = Layout::wrap(&glyphs, end, 9);
         assert_eq!(wide.rows, [0..end, end..end]);
         assert_eq!(wide.caret, (1, 0));
         assert_eq!(wide.first_visible(2, 2), 0);
@@ -203,7 +235,7 @@ mod tests {
     fn a_one_column_window_keeps_the_buffer_intact() {
         let line = "日a";
         let glyphs = glyphs(line);
-        let layout = Layout::wrap(&glyphs, line.len(), 0, 1);
+        let layout = Layout::wrap(&glyphs, line.len(), 1);
         let displayed: Vec<_> = layout
             .rows
             .iter()

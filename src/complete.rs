@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs,
+    path::Path,
+};
 
 use crate::{
     batch,
@@ -132,14 +136,51 @@ fn command_ext(shell: &Shell, name: &str) -> bool {
         })
 }
 
+fn history_variants(
+    line: &str,
+    history: &[String],
+    words: &[(String, usize)],
+) -> Vec<(String, usize)> {
+    let mut seen: HashSet<&str> = words.iter().map(|(word, _)| word.as_str()).collect();
+    history
+        .iter()
+        .rev()
+        .filter(|entry| entry.len() > line.len() && entry.starts_with(line))
+        .filter(|entry| seen.insert(entry.as_str()))
+        .map(|entry| (entry.clone(), entry.len()))
+        .collect()
+}
+
 pub struct Completion {
     variants: Vec<(String, usize)>,
     next: usize,
+    cycle: bool,
 }
 
 impl Completion {
-    pub fn new(line: &str, cursor: usize, shell: &Shell) -> Option<Self> {
-        let target = target(line, cursor, shell)?;
+    pub fn new(line: &str, cursor: usize, shell: &Shell, history: &[String]) -> Option<Self> {
+        let mut variants = Self::word_variants(line, cursor, shell);
+        let only_history = variants.is_empty();
+        if cursor == line.len() && !history.is_empty() && !line.trim().is_empty() {
+            variants.extend(history_variants(line, history, &variants));
+        }
+        if variants.is_empty() {
+            return None;
+        }
+        // A lone word completion can continue into a directory or the next word.
+        // A recalled line is complete: another Tab should leave it intact.
+        let cycle = only_history || variants.len() > 1;
+        Some(Self {
+            variants,
+            next: 0,
+            cycle,
+        })
+    }
+
+    fn word_variants(line: &str, cursor: usize, shell: &Shell) -> Vec<(String, usize)> {
+        let Some(target) = target(line, cursor, shell) else {
+            return Vec::new();
+        };
         let prefix = &target.prefix;
         let mut candidates = BTreeMap::new();
         let bare_command = target.command && !explicit_path(prefix);
@@ -211,7 +252,7 @@ impl Completion {
             }
         }
         let suffix = &line[target.end..];
-        let variants: Vec<_> = candidates
+        candidates
             .into_values()
             .map(|(name, is_dir)| {
                 let mut new = format!("{}{}", &line[..target.start], quote_word(&name));
@@ -222,12 +263,7 @@ impl Completion {
                 new.push_str(suffix);
                 (new, cursor)
             })
-            .collect();
-        if variants.is_empty() {
-            None
-        } else {
-            Some(Self { variants, next: 0 })
-        }
+            .collect()
     }
 
     pub fn advance(&mut self, line: &mut String, cursor: &mut usize) -> bool {
@@ -235,7 +271,7 @@ impl Completion {
         line.clone_from(value);
         *cursor = *pos;
         self.next = (self.next + 1) % self.variants.len();
-        self.variants.len() > 1
+        self.cycle
     }
 }
 
@@ -247,7 +283,7 @@ mod tests {
     fn every_builtin_is_offered_without_external_tools() {
         let mut shell = Shell::new().unwrap();
         shell.env.insert("PATH".into(), String::new());
-        let all = Completion::new("", 0, &shell).unwrap();
+        let all = Completion::new("", 0, &shell, &[]).unwrap();
         for name in BUILTINS {
             assert!(
                 all.variants
@@ -255,6 +291,60 @@ mod tests {
                     .any(|(word, _)| word == &format!("{name} ")),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn cycles_word_then_distinct_history_lines_newest_first() {
+        let mut shell = Shell::new().unwrap();
+        shell.env.insert("PATH".into(), String::new());
+        shell.cwd = std::env::current_exe().unwrap(); // no filesystem candidates
+        let history = [
+            "echo latest",
+            "echo older",
+            "echo middle",
+            "echo ",
+            "ech",
+            "Echo other",
+            "echo latest",
+        ]
+        .map(String::from);
+        let mut line = String::from("ech");
+        let mut cursor = line.len();
+        let mut completion = Completion::new(&line, cursor, &shell, &history).unwrap();
+        for expected in ["echo ", "echo latest", "echo middle", "echo older", "echo "] {
+            assert!(completion.advance(&mut line, &mut cursor));
+            assert_eq!(line, expected);
+            assert_eq!(cursor, line.len());
+        }
+    }
+
+    #[test]
+    fn recalls_verbatim_text_even_without_a_word_target() {
+        let shell = Shell::new().unwrap();
+        let history = [String::from(r#"echo "日 本\"  # 作業\"#)];
+        let mut line = String::from(r#"echo "日 本\"  # 作"#);
+        let mut cursor = line.len();
+        let mut completion = Completion::new(&line, cursor, &shell, &history).unwrap();
+        for _ in 0..2 {
+            assert!(completion.advance(&mut line, &mut cursor));
+            assert_eq!(line, history[0]);
+            assert_eq!(cursor, line.len());
+        }
+    }
+
+    #[test]
+    fn empty_blank_and_midline_inputs_only_offer_word_completions() {
+        let mut shell = Shell::new().unwrap();
+        shell.env.insert("PATH".into(), String::new());
+        let history = ["  echo blank", "ech tail plus"].map(String::from);
+        for (line, cursor) in [("", 0), ("  ", 2), ("ech tail", 3)] {
+            let variants = |history: &[String]| {
+                Completion::new(line, cursor, &shell, history)
+                    .unwrap()
+                    .variants
+            };
+            assert_eq!(variants(&history), variants(&[]));
         }
     }
 
@@ -314,7 +404,7 @@ mod tests {
         shell.env.insert("PATH".into(), "bin".into());
         shell.env.insert("PATHEXT".into(), ".CMD;.PS1".into());
         let candidates = |line: &str, shell: &Shell| {
-            Completion::new(line, line.len(), shell)
+            Completion::new(line, line.len(), shell, &[])
                 .into_iter()
                 .flat_map(|completion| completion.variants.into_iter().map(|(s, _)| s))
                 .collect::<Vec<_>>()

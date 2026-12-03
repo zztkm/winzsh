@@ -61,7 +61,7 @@ impl<'a> InputView<'a> {
             };
             let text = &row[..row.trim_end_matches(' ').len().max(byte)];
             let glyphs = Glyphs::new(text, |g| self.widths.measure(self.screen, g))?;
-            let reflow = Layout::wrap(&glyphs, byte, 0, info.size.x as usize);
+            let reflow = Layout::wrap(&glyphs, byte, info.size.x as usize);
             // An empty insertion row in our layout isn't text for the console to reflow.
             let mut height = reflow.rows.iter().filter(|r| !r.is_empty()).count().max(1);
             if i == self.caret_row {
@@ -91,9 +91,8 @@ impl<'a> InputView<'a> {
         let mut info = screen.info()?;
         let width = usize::from(info.window.right.abs_diff(info.window.left)) + 1;
         let height = usize::from(info.window.bottom.abs_diff(info.window.top)) + 1;
-        // Clip only an overlong prompt, leaving space for a wide input glyph.
-        let (prompt_end, used) = self.prompt_glyphs.fit(width.saturating_sub(2));
-        let layout = Layout::wrap(glyphs, cursor, used, width);
+        let prompt_len = self.prompt.text.len();
+        let layout = Layout::input(&self.prompt_glyphs, glyphs, cursor, width);
         self.first = layout.first_visible(self.first, height);
         let rows = layout.rows.len().min(height) as i16;
         let footprint = self.footprint(&info)?;
@@ -133,14 +132,19 @@ impl<'a> InputView<'a> {
             })?;
             let painted = &mut self.painted[offset];
             painted.clear();
-            if self.first + offset == 0 {
-                painted.push_str(&self.prompt.text[..prompt_end]);
-                screen.write_prompt(self.prompt, painted)?;
+            if row.start < prompt_len {
+                let range = row.start..row.end.min(prompt_len);
+                let text = self
+                    .prompt_glyphs
+                    .row_text(&self.prompt.text, &range, width);
+                screen.write_prompt(self.prompt, range.start, text)?;
+                painted.push_str(text);
             }
+            let input = row.start.saturating_sub(prompt_len)..row.end.saturating_sub(prompt_len);
             if offset == self.caret_row {
-                self.caret_byte = painted.len() + (cursor - row.start);
+                self.caret_byte = painted.len() + (cursor - input.start);
             }
-            let text = glyphs.row_text(line, row, width);
+            let text = glyphs.row_text(line, &input, width);
             painted.push_str(text);
             screen.write(text)?;
         }
@@ -166,7 +170,7 @@ impl<'a> InputView<'a> {
         let _mode = ModeGuard::change(screen.0, |mode| {
             (mode | PROCESSED_OUTPUT | WRAP_AT_EOL_OUTPUT) & !DISABLE_NEWLINE_AUTO_RETURN
         })?;
-        screen.write_prompt(self.prompt, &self.prompt.text)?;
+        screen.write_prompt(self.prompt, 0, &self.prompt.text)?;
         screen.write(line)?;
         screen.write(suffix)?;
         if screen.info()?.cursor.x != 0
