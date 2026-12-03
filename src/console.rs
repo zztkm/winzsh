@@ -391,13 +391,16 @@ impl Editor {
                 }
                 0x09 => {
                     // Tab
-                    let candidate = completion
-                        .take()
-                        .or_else(|| Completion::new(&line, cursor, shell));
-                    if let Some(mut candidate) = candidate
-                        && candidate.advance(&mut line, &mut cursor)
-                    {
-                        completion = Some(candidate);
+                    for _ in 0..key.repeats {
+                        let Some(mut candidate) = completion
+                            .take()
+                            .or_else(|| Completion::new(&line, cursor, shell, &self.history))
+                        else {
+                            break;
+                        };
+                        if candidate.advance(&mut line, &mut cursor) {
+                            completion = Some(candidate);
+                        }
                     }
                 }
                 0x26 if history_pos > 0 => {

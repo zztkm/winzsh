@@ -72,6 +72,15 @@ def check(root, exe, probe_source):
             expect("arrow", b"abc\n", "echo ac\x1b[Db\x1b[C > arrow\r")
             expect("history", b"again\n", "echo again >> history\r")
             expect("history", b"again\nagain\n", "\x1b[A\r")
+            # Recall the older of two matches, edit the result, and submit it.
+            send("echo pick-old\recho pick-new\r")
+            expect("picked", b"pick-old-edited\n", "echo pick-\t\t-edited > picked\r")
+            # Up/Down should restore a draft even after Tab recalled a line.
+            expect("draft", b"pick-new\n", "echo pick-n\t\x1b[A\x1b[B > draft\r")
+            # A single directory completion still allows the next Tab to descend.
+            (root / "nested").mkdir()
+            (root / "nested" / "leaf").touch()
+            expect("path", b"nested\\leaf\n", "echo nest\t\t> path\r")
             expect("resumed", b"ok\n", "echo wrong > stale\x03echo ok > resumed\r")
             if (root / "stale").exists():
                 raise RuntimeError("canceled input was executed")
