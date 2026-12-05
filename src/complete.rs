@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
+    os::windows::fs::MetadataExt,
     path::Path,
 };
 
@@ -136,6 +137,17 @@ fn command_ext(shell: &Shell, name: &str) -> bool {
         })
 }
 
+fn is_command_file(entry: &fs::DirEntry) -> bool {
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+    // On Windows DirEntry metadata comes from the enumeration. Only reparse
+    // points need a fresh lookup to follow the target as command resolution does.
+    match entry.metadata() {
+        Ok(meta) if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 => meta.is_file(),
+        _ => entry.path().is_file(),
+    }
+}
+
 fn history_variants(
     line: &str,
     history: &[String],
@@ -207,7 +219,7 @@ impl Completion {
                     // unrelated entries before querying their file metadata.
                     if !starts_with(&name, &folded)
                         || !command_ext(shell, &name)
-                        || !entry.path().is_file()
+                        || !is_command_file(&entry)
                     {
                         continue;
                     }
@@ -278,6 +290,36 @@ impl Completion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Temp(std::path::PathBuf);
+
+    impl Temp {
+        fn new() -> Self {
+            let timestamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "winzsh-completion-{}-{timestamp}",
+                std::process::id()
+            ));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn candidates(line: &str, shell: &Shell) -> Vec<String> {
+        Completion::new(line, line.len(), shell, &[])
+            .into_iter()
+            .flat_map(|completion| completion.variants.into_iter().map(|(s, _)| s))
+            .collect()
+    }
 
     #[test]
     fn every_builtin_is_offered_without_external_tools() {
@@ -371,23 +413,7 @@ mod tests {
 
     #[test]
     fn completes_batch_commands_with_or_without_extensions() {
-        struct Temp(std::path::PathBuf);
-        impl Drop for Temp {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.0);
-            }
-        }
-
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "winzsh-completion-{}-{timestamp}",
-            std::process::id()
-        ));
-        fs::create_dir(&path).unwrap();
-        let root = Temp(path);
+        let root = Temp::new();
         fs::create_dir(root.0.join("bin")).unwrap();
         fs::create_dir(root.0.join("bin/test-folder.exe")).unwrap();
         for name in [
@@ -403,12 +429,6 @@ mod tests {
         shell.cwd.clone_from(&root.0);
         shell.env.insert("PATH".into(), "bin".into());
         shell.env.insert("PATHEXT".into(), ".CMD;.PS1".into());
-        let candidates = |line: &str, shell: &Shell| {
-            Completion::new(line, line.len(), shell, &[])
-                .into_iter()
-                .flat_map(|completion| completion.variants.into_iter().map(|(s, _)| s))
-                .collect::<Vec<_>>()
-        };
         assert_eq!(candidates("test-p", &shell), ["test-pi "]);
         assert_eq!(candidates("test-pi.c", &shell), ["test-pi.CmD "]);
         assert_eq!(candidates("test-j", &shell), ["test-job.BAT "]);
@@ -420,6 +440,41 @@ mod tests {
             candidates(r".\bin\test-j", &shell),
             [r".\bin\test-job.BAT "]
         );
+    }
+
+    #[test]
+    fn completes_path_files_in_order_without_caching_and_checks_link_targets() {
+        let root = Temp::new();
+        let bin = root.0.join("bin");
+        let later = root.0.join("later");
+        fs::create_dir(&bin).unwrap();
+        fs::create_dir(&later).unwrap();
+        fs::create_dir(root.0.join("dir")).unwrap();
+        let junction = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/j", r"bin\work-junction.exe", "dir"])
+            .current_dir(&root.0)
+            .output()
+            .unwrap();
+        assert!(junction.status.success(), "{junction:?}");
+
+        let mut shell = Shell::new().unwrap();
+        shell.cwd.clone_from(&root.0);
+        shell.env.insert("PATH".into(), "bin;later".into());
+        shell.env.insert("PATHEXT".into(), ".EXE".into());
+        let first = bin.join("work-alpha.EXE");
+        fs::write(&first, "").unwrap();
+        fs::write(later.join("work-ALPHA.EXE"), "").unwrap();
+        assert_eq!(candidates("work-", &shell), ["work-alpha "]);
+        let link = bin.join("work-link.exe");
+        match std::os::windows::fs::symlink_file(&first, &link) {
+            Ok(()) => assert_eq!(candidates("work-", &shell), ["work-alpha ", "work-link "]),
+            Err(e) => assert_eq!(e.raw_os_error(), Some(1314), "{e}"), // privilege not held
+        }
+        fs::remove_file(&first).unwrap();
+        fs::write(bin.join("work-beta.exe"), "").unwrap();
+        // The first hit changed, the new file is visible, and a dangling link
+        // (where symlink creation is allowed) must not be offered.
+        assert_eq!(candidates("work-", &shell), ["work-ALPHA ", "work-beta "]);
     }
 
     #[test]
