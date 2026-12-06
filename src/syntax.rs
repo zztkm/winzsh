@@ -302,6 +302,77 @@ mod tests {
     }
 
     #[test]
+    fn rejects_malformed_braced_variable_names_but_keeps_literal_dollars() {
+        for bad in ["${0}", "${A-B}", "${A B}", "${é}", "${A", "${A'}", "${}"] {
+            assert!(parse(&format!("echo {bad}")).is_err(), "{bad}");
+        }
+        let words = alias_words(r#"$_A0 ${A0} $ $1 '${0}'"#).unwrap();
+        let args: Vec<_> = words.iter().map(|w| w.expand("", str::to_owned)).collect();
+        assert_eq!(args, ["_A0", "A0", "$", "$1", "${0}"]);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn generated_program_preserves_structure_and_expands_only_words(
+            clauses in proptest::collection::vec(
+                (0u8..3, proptest::collection::vec(
+                    (proptest::arbitrary::any::<bool>(), proptest::arbitrary::any::<bool>()),
+                    1..5,
+                )),
+                1..8,
+            ),
+            value in proptest::collection::vec(proptest::arbitrary::any::<char>(), 0..64),
+        ) {
+            let value: String = value.into_iter().collect();
+            let mut line = String::new();
+            for (i, (condition, stages)) in clauses.iter().enumerate() {
+                if i != 0 {
+                    line.push_str([";", "&&", "||"][usize::from(*condition)]);
+                }
+                for (j, (stdout_append, stderr_append)) in stages.iter().copied().enumerate() {
+                    if j != 0 {
+                        line.push('|');
+                    }
+                    line.push_str(if stderr_append { "2>>" } else { "2>" });
+                    line.push_str(r#"'error | log' tool "before${A0}after" '' <'in file'"#);
+                    line.push_str(if stdout_append { ">>" } else { ">" });
+                    line.push_str(r#""out file""#);
+                }
+            }
+            line.push_str(" # ignored && '");
+            let program = parse(&line).unwrap();
+            proptest::prop_assert_eq!(program.len(), clauses.len());
+            for (i, ((actual, pipeline), (condition, stages))) in program.iter().zip(clauses).enumerate() {
+                let actual = match actual {
+                    Condition::Always => 0,
+                    Condition::Success => 1,
+                    Condition::Failure => 2,
+                };
+                proptest::prop_assert_eq!(actual, if i == 0 { 0 } else { condition });
+                proptest::prop_assert_eq!(pipeline.len(), stages.len());
+                for (command, (stdout_append, stderr_append)) in pipeline.iter().zip(stages) {
+                    let expand = |word: &Word| word.expand("", |name| {
+                        assert_eq!(name, "A0");
+                        value.clone()
+                    });
+                    proptest::prop_assert_eq!(
+                        command.words.iter().map(expand).collect::<Vec<_>>(),
+                        [String::from("tool"), format!("before{value}after"), String::new()],
+                    );
+                    proptest::prop_assert_eq!(
+                        command.redirects.iter().map(|(op, path)| (*op, expand(path))).collect::<Vec<_>>(),
+                        [
+                            (Redirect::Error { append: stderr_append }, "error | log".into()),
+                            (Redirect::Input, "in file".into()),
+                            (Redirect::Output { append: stdout_append }, "out file".into()),
+                        ],
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn syntax_and_errors() {
         let p = parse("a<x|b>>y 2>e && c || d; e;").unwrap();
         assert_eq!(p.len(), 4);
@@ -309,7 +380,9 @@ mod tests {
         assert!(matches!(p[1].0, Condition::Success));
         assert!(matches!(p[2].0, Condition::Failure));
         assert!(matches!(p[3].0, Condition::Always));
-        for bad in ["a|", "a&&", "a&b", "a >", "a '", "a ${}", "|a", ">out"] {
+        for bad in [
+            "a|", "a&&", "a||", "a&b", "a >", "a '", "a ${}", "|a", ">out",
+        ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
     }

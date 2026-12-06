@@ -951,6 +951,20 @@ fn daily_workflow_needs_no_path_entries() {
 }
 
 #[test]
+fn filter_usage_names_the_supported_arguments() {
+    for (command, usage) in [
+        ("cat -z", "cat [--] [FILE...]"),
+        ("head -n -1", "head [-n N] [--] [FILE]"),
+        ("tail first second", "tail [-n N] [--] [FILE]"),
+    ] {
+        let output = Fixture::new().run(command);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert!(text(&output.stderr).contains(&format!("usage: {usage}")));
+    }
+}
+
+#[test]
 fn filters_keep_bytes_line_endings_and_unterminated_last_lines() {
     let f = Fixture::new();
     let input = b"A\xff\r\n\nb\0.c";
@@ -1028,6 +1042,80 @@ fn head_leaves_shared_file_input_positioned_at_the_next_line() {
         assert!(output.status.success(), "{output:?}");
         assert_eq!(output.stdout, b"one\r\ntwo\nthree");
     }
+}
+
+#[test]
+fn head_leaves_shared_pipeline_input_for_builtin_and_external_consumers() {
+    let f = Fixture::new();
+    let first = b"one\xff\r\n";
+    let rest = b"\nthird\0line\nunterminated";
+    fs::write(f.root().join("data"), [first.as_slice(), rest].concat()).unwrap();
+    fs::write(f.root().join("outer.wz"), "source read.wz\n").unwrap();
+    for consumer in ["cat", "probe copy"] {
+        fs::write(
+            f.root().join("read.wz"),
+            format!("head -n 0\nhead -n 1 > first\n{consumer}\n"),
+        )
+        .unwrap();
+        let output = f.run("cat data | source outer.wz | probe copy");
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        assert_eq!(fs::read(f.root().join("first")).unwrap(), first);
+        assert_eq!(output.stdout, rest, "{consumer}");
+    }
+}
+
+#[test]
+fn head_leaves_inherited_pipe_input_for_the_next_command() {
+    let f = Fixture::new();
+    for (data, first, second) in [
+        (&b"one\r\ntwo\nthree"[..], &b"one\r\n"[..], &b"two\n"[..]),
+        (&b"no newline\0"[..], &b"no newline\0"[..], &b""[..]),
+        (&b""[..], &b""[..], &b""[..]),
+    ] {
+        let (read, mut write) = std::io::pipe().unwrap();
+        write.write_all(data).unwrap();
+        drop(write);
+        let output = f
+            .command()
+            .args(["-c", "head -n 1 > first; head -n 1 > second; probe copy"])
+            .stdin(Stdio::from(read))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        assert_eq!(fs::read(f.root().join("first")).unwrap(), first);
+        assert_eq!(fs::read(f.root().join("second")).unwrap(), second);
+        assert_eq!(output.stdout, &data[first.len() + second.len()..]);
+    }
+}
+
+#[test]
+fn head_finishes_while_the_inherited_pipe_writer_is_still_open() {
+    let f = Fixture::new();
+    let (read, mut write) = std::io::pipe().unwrap();
+    write.write_all(b"first\n").unwrap();
+    let mut child = f
+        .command()
+        .args(["-c", "head -n 1 > first"])
+        .stdin(Stdio::from(read))
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("head waited for EOF after receiving the requested line");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    drop(write);
+    assert!(status.success(), "{status:?}");
+    assert_eq!(fs::read(f.root().join("first")).unwrap(), b"first\n");
 }
 
 #[test]
