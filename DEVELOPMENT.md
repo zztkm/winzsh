@@ -1,5 +1,7 @@
 # Windows x64 品質監査・引き継ぎ
 
+追加の品質検証（proptest・Mutation Testing・Kani・Miri・ファズ）の結果と再現手順は [VERIFICATION.md](VERIFICATION.md) を参照。
+
 ## 開始点
 
 - `187458fd8ce71af1b7dd5542062a824d8eafd2d1`、main、追跡・未追跡とも作業差分なし。ローカルのみで検証。

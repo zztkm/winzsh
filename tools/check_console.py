@@ -81,6 +81,7 @@ def check(root, exe, probe_source):
             (root / "nested").mkdir()
             (root / "nested" / "leaf").touch()
             expect("path", b"nested\\leaf\n", "echo nest\t\t> path\r")
+            expect("stderr-tab", b"literal\n", "2>NUL ech\tliteral > stderr-tab\r")
             expect("resumed", b"ok\n", "echo wrong > stale\x03echo ok > resumed\r")
             if (root / "stale").exists():
                 raise RuntimeError("canceled input was executed")

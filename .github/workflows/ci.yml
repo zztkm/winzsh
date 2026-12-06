@@ -38,6 +38,13 @@ jobs:
       - name: Test
         run: cargo test --locked --all-targets
 
+      - name: Check portable layout tests
+        run: |
+          cargo fmt --manifest-path tools/verification/Cargo.toml -- --check
+          cargo fmt --manifest-path tools/verification/fuzz/Cargo.toml -- --check
+          cargo clippy --locked --manifest-path tools/verification/Cargo.toml --all-targets --target-dir target/verification/portable -- -D warnings
+          cargo test --locked --manifest-path tools/verification/Cargo.toml --target-dir target/verification/portable
+
   release:
     name: Publish Windows x64 release
     if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted

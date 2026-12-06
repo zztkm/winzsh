@@ -1,0 +1,1 @@
+a<x|b>>y 2>e && c "$A_0" || d ${NAME}; e; # ignored

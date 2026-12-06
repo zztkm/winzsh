@@ -951,6 +951,20 @@ fn daily_workflow_needs_no_path_entries() {
 }
 
 #[test]
+fn filter_usage_names_the_supported_arguments() {
+    for (command, usage) in [
+        ("cat -z", "cat [--] [FILE...]"),
+        ("head -n -1", "head [-n N] [--] [FILE]"),
+        ("tail first second", "tail [-n N] [--] [FILE]"),
+    ] {
+        let output = Fixture::new().run(command);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert!(text(&output.stderr).contains(&format!("usage: {usage}")));
+    }
+}
+
+#[test]
 fn filters_keep_bytes_line_endings_and_unterminated_last_lines() {
     let f = Fixture::new();
     let input = b"A\xff\r\n\nb\0.c";

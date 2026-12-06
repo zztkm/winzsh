@@ -4,6 +4,10 @@ use std::{
     ops::Range,
 };
 
+mod rows;
+
+pub(super) use rows::Layout;
+
 // Use the Unicode grapheme break iterator supplied with Windows 11.
 #[link(name = "icu")]
 unsafe extern "C" {
@@ -88,11 +92,6 @@ impl Glyphs {
     }
 }
 
-pub(super) struct Layout {
-    pub rows: Vec<Range<usize>>,
-    pub caret: (usize, usize), // row, column
-}
-
 impl Layout {
     pub fn wrap(glyphs: &Glyphs, cursor: usize, width: usize) -> Self {
         Self::from_cells(glyphs.0.iter().copied(), cursor, width)
@@ -107,38 +106,6 @@ impl Layout {
             .copied()
             .chain(line.0.iter().map(|&(byte, cells)| (len + byte, cells)));
         Self::from_cells(cells, len + cursor, width)
-    }
-
-    fn from_cells(
-        cells: impl Iterator<Item = (usize, usize)>,
-        cursor: usize,
-        width: usize,
-    ) -> Self {
-        let mut rows = Vec::new();
-        let mut caret = (0, 0);
-        let (mut start, mut col, mut end) = (0, 0, 0);
-        for (byte, cells) in cells {
-            end = byte;
-            // The sentinel also wraps after an exact fit: the insertion point
-            // needs a cell of its own even if there's no more text to display.
-            if col == width || (col + cells > width && (col != 0 || start != byte)) {
-                rows.push(start..byte);
-                start = byte;
-                col = 0;
-            }
-            if byte == cursor {
-                caret = (rows.len(), col);
-            }
-            col += cells.min(width);
-        }
-        rows.push(start..end);
-        Self { rows, caret }
-    }
-
-    pub fn first_visible(&self, previous: usize, height: usize) -> usize {
-        previous
-            .clamp((self.caret.0 + 1).saturating_sub(height), self.caret.0)
-            .min(self.rows.len().saturating_sub(height))
     }
 }
 
@@ -229,6 +196,15 @@ mod tests {
         assert_eq!(wide.rows, [0..end, end..end]);
         assert_eq!(wide.caret, (1, 0));
         assert_eq!(wide.first_visible(2, 2), 0);
+    }
+
+    #[test]
+    fn an_oversized_glyph_wraps_before_adding_its_width() {
+        let line = "a日";
+        let glyphs = Glyphs::new(line, |_| Ok(usize::MAX)).unwrap();
+        let layout = Layout::wrap(&glyphs, line.len(), 2);
+        assert_eq!(layout.rows, [0..1, 1..line.len(), line.len()..line.len()]);
+        assert_eq!(layout.caret, (2, 0));
     }
 
     #[test]

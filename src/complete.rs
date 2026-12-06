@@ -26,7 +26,8 @@ fn target(line: &str, cursor: usize, shell: &Shell) -> Option<Target> {
     let mut quote = None;
     let mut command = true;
     let mut redirect = false;
-    for (i, ch) in left.char_indices() {
+    let mut chars = left.char_indices().peekable();
+    while let Some((i, ch)) = chars.next() {
         if let Some(q) = quote {
             if ch == q {
                 quote = None;
@@ -55,6 +56,11 @@ fn target(line: &str, cursor: usize, shell: &Shell) -> Option<Target> {
         if !word {
             if ch == '#' {
                 return None;
+            }
+            // As in the parser, 2 is part of 2>/2>> only at a token boundary.
+            // Let the next iteration handle > as a redirection operator.
+            if ch == '2' && chars.peek().is_some_and(|&(_, next)| next == '>') {
+                continue;
             }
             start = i;
             word = true;
@@ -337,6 +343,27 @@ mod tests {
     }
 
     #[test]
+    fn completes_commands_after_leading_stderr_redirections() {
+        let mut shell = Shell::new().unwrap();
+        shell.env.remove("PATH");
+        let dir = Temp::new(); // No file or directory candidates.
+        shell.cwd.clone_from(&dir.0);
+        for prefix in ["2>NUL ", "2>>'error log' ", "echo x | 2>NUL "] {
+            assert_eq!(
+                candidates(&format!("{prefix}ech"), &shell),
+                [format!("{prefix}echo ")]
+            );
+        }
+        for prefix in ["x2>out ", "'2'>out ", "2 >out "] {
+            assert!(
+                !target(&format!("{prefix}ech"), prefix.len() + 3, &shell)
+                    .unwrap()
+                    .command
+            );
+        }
+    }
+
+    #[test]
     fn cycles_word_then_distinct_history_lines_newest_first() {
         let mut shell = Shell::new().unwrap();
         shell.env.insert("PATH".into(), String::new());
@@ -387,6 +414,48 @@ mod tests {
                     .variants
             };
             assert_eq!(variants(&history), variants(&[]));
+        }
+    }
+
+    #[test]
+    fn midword_completion_consumes_the_quoted_suffix_but_not_the_next_token() {
+        let dir = Temp::new();
+        fs::write(dir.0.join("prefix with spaces"), "").unwrap();
+        let mut shell = Shell::new().unwrap();
+        shell.cwd.clone_from(&dir.0);
+        for line in [
+            "echo pre\"suffix with spaces\" | pwd",
+            "echo \"presuffix with spaces\" | pwd",
+            "echo preexisting | pwd",
+        ] {
+            let cursor = line.find("pre").unwrap() + "pre".len();
+            let mut completion = Completion::new(line, cursor, &shell, &[]).unwrap();
+            let (mut result, mut cursor) = (String::new(), cursor);
+            assert!(!completion.advance(&mut result, &mut cursor));
+            assert_eq!(result, "echo 'prefix with spaces' | pwd");
+            assert_eq!(&result[cursor..], " | pwd");
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn completion_quotes_a_nonempty_value_as_exactly_one_literal(
+            chars in proptest::collection::vec(
+                proptest::prop_oneof![
+                    proptest::sample::select(" \\/\"'~$#<>&|;\t".chars().collect::<Vec<_>>()),
+                    proptest::arbitrary::any::<char>(),
+                ],
+                1..64,
+            )
+        ) {
+            let value: String = chars.into_iter().collect();
+            let quoted = quote_word(&value);
+            let words = alias_words(&quoted).unwrap();
+            proptest::prop_assert_eq!(words.len(), 1);
+            proptest::prop_assert_eq!(
+                words[0].expand(r"C:\Unexpected home", |_| panic!("literal must not expand")),
+                value
+            );
         }
     }
 
