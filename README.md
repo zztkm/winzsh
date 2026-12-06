@@ -1,20 +1,22 @@
-<img src="docs/static/mark.svg" alt="winzsh のロゴ" width="80" height="80">
+<img src="docs/static/mark.svg" alt="winzsh logo" width="80" height="80">
 
 # winzsh
 
+English | [日本語](README.ja.md)
+
 Windows zztkm shell.
 
-Windows のパスとネイティブコマンドをそのまま扱える、Windows 11 x64 向けの対話シェルです。
+An interactive shell for Windows 11 x64 that works directly with Windows paths and native commands.
 
-![winzsh の実行画面](docs/static/winzsh-screenshot.png)
+![winzsh in use](docs/static/winzsh-screenshot.png)
 
-## インストール
+## Installation
 
-[GitHub Releases](https://github.com/zztkm/winzsh/releases) の **Assets** から `winzsh-windows-x64.zip` をダウンロードし、展開した `winzsh.exe` を起動します。詳しいインストール・更新手順は[マニュアル](https://zztkm.github.io/winzsh/)を参照してください。
+Download `winzsh-windows-x64.zip` from the **Assets** section on [GitHub Releases](https://github.com/zztkm/winzsh/releases), extract the archive, and run `winzsh.exe`. For detailed installation and update instructions, see the [manual](https://zztkm.github.io/winzsh/) (in Japanese).
 
-## ドキュメント
+## Documentation
 
-- [はじめに](https://zztkm.github.io/winzsh/)
-- [コマンドと構文](https://zztkm.github.io/winzsh/commands.html)
-- [対話操作と設定](https://zztkm.github.io/winzsh/interactive.html)
-- [ソースからビルドする](https://zztkm.github.io/winzsh/build.html)
+- [Getting started](https://zztkm.github.io/winzsh/)
+- [Commands and syntax](https://zztkm.github.io/winzsh/commands.html)
+- [Interactive use and configuration](https://zztkm.github.io/winzsh/interactive.html)
+- [Building from source](https://zztkm.github.io/winzsh/build.html)
