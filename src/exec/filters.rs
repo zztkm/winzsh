@@ -93,13 +93,16 @@ unsafe extern "system" {
     fn GetFileInformationByHandle(handle: RawHandle, info: *mut ByHandleFileInformation) -> i32;
 }
 
-fn is_disk(handle: RawHandle) -> bool {
+const FILE_TYPE_DISK: u32 = 1;
+const FILE_TYPE_PIPE: u32 = 3;
+
+fn file_type(handle: RawHandle) -> u32 {
     // SAFETY: the caller borrows the handle from a live stream.
-    unsafe { GetFileType(handle) == 1 } // FILE_TYPE_DISK (not a pipe or console)
+    unsafe { GetFileType(handle) }
 }
 
 fn file_id(handle: RawHandle) -> Option<(u32, [u32; 2])> {
-    if !is_disk(handle) {
+    if file_type(handle) != FILE_TYPE_DISK {
         return None;
     }
     let mut info = ByHandleFileInformation::default();
@@ -139,15 +142,23 @@ pub(super) fn run(
             }
             filter.process(input, out)
         };
-        // A sourced script can share one open input file across several
-        // commands. Do not lose head's read-ahead before the next command.
-        let mut shared = |file: &File| {
+        let mut from_handle = |file: &File| {
+            let handle = file.as_raw_handle();
+            if !matches!(filter, Filter::Head(_)) || streams.input.is_single_use() {
+                return process(Some(handle), &mut BufReader::new(file));
+            }
+
+            // A later command may inherit the same OS handle, not our buffer.
+            // Pipes cannot rewind, so read only through the requested newline.
+            // Single-use pipeline inputs still take the buffered path above.
+            let kind = file_type(handle);
+            if kind == FILE_TYPE_PIPE {
+                return process(Some(handle), &mut BufReader::with_capacity(1, file));
+            }
+
             let mut reader = BufReader::new(file);
-            process(Some(file.as_raw_handle()), &mut reader)?;
-            if matches!(filter, Filter::Head(_))
-                && !reader.buffer().is_empty()
-                && is_disk(file.as_raw_handle())
-            {
+            process(Some(handle), &mut reader)?;
+            if kind == FILE_TYPE_DISK && !reader.buffer().is_empty() {
                 let unread = reader.buffer().len() as i64;
                 reader.get_mut().seek(SeekFrom::Current(-unread))?;
             }
@@ -155,19 +166,19 @@ pub(super) fn run(
         };
         let result = if name == "-" {
             match &streams.input {
-                Input::Inherit
+                Input::Inherit | Input::InheritOnce
                     if matches!(filter, Filter::Head(_)) && !io::stdin().is_terminal() =>
                 {
                     io::stdin()
                         .as_handle()
                         .try_clone_to_owned()
-                        .and_then(|h| shared(&File::from(h)))
+                        .and_then(|h| from_handle(&File::from(h)))
                 }
-                Input::Inherit => {
+                Input::Inherit | Input::InheritOnce => {
                     process(Some(io::stdin().as_raw_handle()), &mut io::stdin().lock())
                 }
                 Input::Null => process(None, &mut io::empty()),
-                Input::File(file) => shared(file),
+                Input::File { file, .. } => from_handle(file),
             }
         } else {
             File::open(shell.path(name))

@@ -36,16 +36,50 @@ pub const BUILTINS: &[&str] = &[
 enum Input {
     #[default]
     Inherit,
+    // A filter child inherits the parent stage's single-use stdin.
+    InheritOnce,
     Null,
-    File(Arc<File>),
+    File {
+        file: Arc<File>,
+        single_use: bool,
+    },
 }
 
 impl Input {
+    fn for_stage(file: File) -> Self {
+        Self::File {
+            file: file.into(),
+            single_use: true,
+        }
+    }
+
+    fn for_source(&self) -> Self {
+        match self {
+            Self::File { file, .. } => Self::File {
+                file: file.clone(),
+                single_use: false,
+            },
+            Self::InheritOnce => Self::Inherit,
+            _ => self.clone(),
+        }
+    }
+
+    fn is_single_use(&self) -> bool {
+        matches!(
+            self,
+            Self::InheritOnce
+                | Self::File {
+                    single_use: true,
+                    ..
+                }
+        )
+    }
+
     fn stdio(&self) -> io::Result<Stdio> {
         match self {
-            Self::Inherit => Ok(Stdio::inherit()),
+            Self::Inherit | Self::InheritOnce => Ok(Stdio::inherit()),
             Self::Null => Ok(Stdio::null()),
-            Self::File(f) => f.try_clone().map(Stdio::from),
+            Self::File { file, .. } => file.try_clone().map(Stdio::from),
         }
     }
 }
@@ -73,6 +107,17 @@ impl Streams {
     pub fn for_stdin_script() -> Self {
         Self {
             input: Input::Null,
+            ..Self::default()
+        }
+    }
+
+    pub fn for_filter(single_use_input: bool) -> Self {
+        Self {
+            input: if single_use_input {
+                Input::InheritOnce
+            } else {
+                Input::Inherit
+            },
             ..Self::default()
         }
     }
@@ -179,7 +224,7 @@ impl Shell {
         for (op, word) in command.redirects {
             let path = self.path(self.expand(&word));
             let result = match op {
-                Redirect::Input => File::open(&path).map(|f| streams.input = Input::File(f.into())),
+                Redirect::Input => File::open(&path).map(|f| streams.input = Input::for_stage(f)),
                 Redirect::Output { append } => {
                     output_file(&path, append).map(|f| streams.output = Some(f.into()))
                 }
@@ -200,7 +245,12 @@ impl Shell {
         if streams.foreground_filters && is_filter(name) {
             let child = std::env::current_exe().and_then(|exe| {
                 let mut child = self.external(&exe, &[])?;
-                child.arg("--builtin-filter").args(&args);
+                let mode = if streams.input.is_single_use() {
+                    "--builtin-filter-single-use-input"
+                } else {
+                    "--builtin-filter"
+                };
+                child.arg(mode).args(&args);
                 streams.spawn(child)
             });
             return match child {
@@ -251,7 +301,7 @@ impl Shell {
             };
             if let Some((read, write)) = pipes.next() {
                 stage.output = Some(Arc::new(File::from(OwnedHandle::from(write))));
-                input = Input::File(Arc::new(File::from(OwnedHandle::from(read))));
+                input = Input::for_stage(File::from(OwnedHandle::from(read)));
             }
             running.push(self.start(command, stage, isolated));
         }
@@ -375,8 +425,14 @@ impl Shell {
                     return Ok(report(err, name, "source nesting limit exceeded", 1));
                 }
                 let path = self.path(path);
+                let inner = Streams {
+                    // Multiple commands (including external children) may read
+                    // this input in order, even in a single pipeline stage.
+                    input: streams.input.for_source(),
+                    ..streams.clone()
+                };
                 self.source_depth += 1;
-                let result = run_file(self, &path, streams);
+                let result = run_file(self, &path, &inner);
                 self.source_depth -= 1;
                 return Ok(match result {
                     Ok(()) => self.status,

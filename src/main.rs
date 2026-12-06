@@ -25,13 +25,20 @@ use state::Shell;
 const VERSION_LINE: &str = concat!("winzsh ", env!("CARGO_PKG_VERSION"));
 
 enum Mode {
-    Filter(Vec<String>),
+    Filter {
+        args: Vec<String>,
+        single_use_input: bool,
+    },
     Command(String),
     Script(OsString),
-    Stdin { rc: bool },
+    Stdin {
+        rc: bool,
+    },
     Help,
     Version,
-    SelfUpdate { check: bool },
+    SelfUpdate {
+        check: bool,
+    },
 }
 
 fn mode() -> Result<Mode, &'static str> {
@@ -57,14 +64,18 @@ fn mode() -> Result<Mode, &'static str> {
                 };
                 return Ok(Mode::SelfUpdate { check });
             }
-            Some("--builtin-filter") => {
+            Some("--builtin-filter" | "--builtin-filter-single-use-input") => {
+                let single_use_input = arg == "--builtin-filter-single-use-input";
                 let args = args
                     .map(|s| s.into_string().map_err(|_| "expected Unicode arguments"))
                     .collect::<Result<Vec<_>, _>>()?;
                 if !args.first().is_some_and(|name| exec::is_filter(name)) {
                     return Err("expected a builtin filter name");
                 }
-                return Ok(Mode::Filter(args));
+                return Ok(Mode::Filter {
+                    args,
+                    single_use_input,
+                });
             }
             Some("-c") => {
                 let command = args
@@ -178,7 +189,12 @@ fn run() -> Result<i32, (i32, String)> {
     let streams = Streams::default();
     match mode {
         Mode::Help | Mode::Version | Mode::SelfUpdate { .. } => unreachable!(),
-        Mode::Filter(args) => return Ok(shell.builtin(&args, &streams)),
+        Mode::Filter {
+            args,
+            single_use_input,
+        } => {
+            return Ok(shell.builtin(&args, &Streams::for_filter(single_use_input)));
+        }
         Mode::Command(command) => run_reader(&mut shell, command.as_bytes(), &streams, "-c"),
         Mode::Script(script) => run_file(&mut shell, Path::new(&script), &streams),
         Mode::Stdin { rc } if console::is_attached() => interactive(&mut shell, rc),

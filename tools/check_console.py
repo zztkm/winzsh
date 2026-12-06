@@ -82,6 +82,12 @@ def check(root, exe, probe_source):
             (root / "nested" / "leaf").touch()
             expect("path", b"nested\\leaf\n", "echo nest\t\t> path\r")
             expect("stderr-tab", b"literal\n", "2>NUL ech\tliteral > stderr-tab\r")
+            (root / "pipe-data").write_bytes(b"first\r\nremaining\x00\n")
+            (root / "pipe-source.wz").write_text(
+                "head -n 1 > pipe-first\nprobe copy > pipe-rest\n", encoding="utf-8")
+            expect("pipe-rest", b"remaining\x00\n", "cat pipe-data | source pipe-source.wz\r")
+            expect("pipe-first", b"first\r\n")
+            expect("one-shot-head", b"first\r\n", "cat pipe-data | head -n 1 > one-shot-head\r")
             expect("resumed", b"ok\n", "echo wrong > stale\x03echo ok > resumed\r")
             if (root / "stale").exists():
                 raise RuntimeError("canceled input was executed")
