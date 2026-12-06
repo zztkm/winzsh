@@ -2,10 +2,12 @@ use std::{ffi::c_void, io, mem::MaybeUninit};
 
 use crate::{complete::Completion, state::Shell};
 
+mod history_search;
 mod layout;
 mod prompt_process;
 mod view;
 mod width;
+use history_search::HistorySearch;
 use view::InputView;
 
 type Handle = *mut c_void;
@@ -343,6 +345,7 @@ impl Editor {
         let mut history_pos = self.history.len();
         let mut draft = String::new();
         let mut completion: Option<Completion> = None;
+        let mut search: Option<HistorySearch<'_>> = None;
         let mut high_surrogate = None;
         let mut view = InputView::new(&prompt, &self.screen)?;
         let mut glyphs = view.glyphs(&line)?;
@@ -351,7 +354,11 @@ impl Editor {
             let event = self.event()?;
             if event.kind == WINDOW_BUFFER_SIZE_EVENT {
                 glyphs = view.resize(&line)?;
-                view.redraw(&line, &glyphs, cursor)?;
+                if let Some(active) = &search {
+                    view.redraw_search(active.query(), active.selected())?;
+                } else {
+                    view.redraw(&line, &glyphs, cursor)?;
+                }
                 continue;
             }
             if event.kind != KEY_EVENT {
@@ -369,26 +376,59 @@ impl Editor {
                 continue;
             }
             let high = high_surrogate.take();
+            if (0xd800..=0xdbff).contains(&key.unit) {
+                high_surrogate = Some(key.unit);
+                continue;
+            }
+            let ch = if (0xdc00..=0xdfff).contains(&key.unit) {
+                high.and_then(|high| char::decode_utf16([high, key.unit]).next()?.ok())
+            } else {
+                char::from_u32(u32::from(key.unit))
+            }
+            .filter(|ch| !ch.is_control());
             if key.virtual_key != 0x09 {
                 completion = None;
             }
             match key.virtual_key {
                 _ if (key.virtual_key == 0x43 && ctrl) || key.unit == 3 => {
-                    view.finish(&line, "^C")?;
+                    view.finish(if search.is_some() { "" } else { &line }, "^C")?;
                     return Ok(Read::Interrupted);
                 }
+                0x52 if ctrl => {
+                    if let Some(active) = &mut search {
+                        active.older(key.repeats);
+                    } else {
+                        let mut active = HistorySearch::new(&self.history);
+                        active.older(key.repeats.saturating_sub(1));
+                        search = Some(active);
+                    }
+                }
+                _ if let Some(active) = &mut search => match key.virtual_key {
+                    0x1b => search = None, // Escape restores the unmodified line and cursor.
+                    0x09 | 0x0d => {
+                        if let Some(candidate) = active.selected() {
+                            line.clear();
+                            line.push_str(candidate);
+                            cursor = line.len();
+                            history_pos = self.history.len();
+                            search = None;
+                            if key.virtual_key == 0x0d {
+                                break;
+                            }
+                        }
+                    }
+                    0x08 => active.backspace(key.repeats)?,
+                    _ => {
+                        if let Some(ch) = ch {
+                            active.push(ch, key.repeats);
+                        }
+                    }
+                },
                 0x44 | 0x5a if ctrl && line.is_empty() => {
                     view.finish("", "")?;
                     return Ok(Read::Eof);
                 }
-                0x0d => {
-                    // Enter
-                    view.finish(&line, "")?;
-                    if !line.trim().is_empty() && self.history.last() != Some(&line) {
-                        self.history.push(line.clone());
-                    }
-                    return Ok(Read::Line(line));
-                }
+                0x0d => break, // Enter
                 0x09 => {
                     // Tab
                     for _ in 0..key.repeats {
@@ -428,15 +468,6 @@ impl Editor {
                     history_pos = self.history.len();
                 } // Escape
                 _ => {
-                    if (0xd800..=0xdbff).contains(&key.unit) {
-                        high_surrogate = Some(key.unit);
-                        continue;
-                    }
-                    let ch = if (0xdc00..=0xdfff).contains(&key.unit) {
-                        high.and_then(|high| char::decode_utf16([high, key.unit]).next()?.ok())
-                    } else {
-                        char::from_u32(u32::from(key.unit))
-                    };
                     let repeats = key.repeats as isize;
                     match key.virtual_key {
                         0x25 => cursor = glyphs.shift(cursor, -repeats), // Left
@@ -450,7 +481,7 @@ impl Editor {
                             line.drain(cursor..glyphs.shift(cursor, repeats));
                         }
                         _ => {
-                            if let Some(ch) = ch.filter(|ch| !ch.is_control()) {
+                            if let Some(ch) = ch {
                                 for _ in 0..key.repeats {
                                     line.insert(cursor, ch);
                                     cursor += ch.len_utf8();
@@ -460,10 +491,19 @@ impl Editor {
                     }
                 }
             }
-            glyphs = view.glyphs(&line)?;
-            cursor = glyphs.shift(cursor, 0);
-            view.redraw(&line, &glyphs, cursor)?;
+            if let Some(active) = &search {
+                view.redraw_search(active.query(), active.selected())?;
+            } else {
+                glyphs = view.glyphs(&line)?;
+                cursor = glyphs.shift(cursor, 0);
+                view.redraw(&line, &glyphs, cursor)?;
+            }
         }
+        view.finish(&line, "")?;
+        if !line.trim().is_empty() && self.history.last() != Some(&line) {
+            self.history.push(line.clone());
+        }
+        Ok(Read::Line(line))
     }
 }
 

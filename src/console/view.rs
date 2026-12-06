@@ -87,15 +87,35 @@ impl<'a> InputView<'a> {
     }
 
     pub fn redraw(&mut self, line: &str, glyphs: &Glyphs, cursor: usize) -> io::Result<()> {
+        self.paint(line, glyphs, cursor, None)
+    }
+
+    pub fn redraw_search(&mut self, query: &str, candidate: Option<&str>) -> io::Result<()> {
+        let prompt = Prompt::parse(&format!("(reverse-i-search) '{query}': "), false);
+        let prompt_glyphs = self.glyphs(&prompt.text)?;
+        let line = candidate.unwrap_or("(no match)");
+        let glyphs = self.glyphs(line)?;
+        // Keep the caret by the query even when a long match wraps offscreen.
+        self.paint(line, &glyphs, 0, Some((&prompt, &prompt_glyphs)))
+    }
+
+    fn paint(
+        &mut self,
+        line: &str,
+        glyphs: &Glyphs,
+        cursor: usize,
+        prompt_override: Option<(&Prompt, &Glyphs)>,
+    ) -> io::Result<()> {
         let screen = self.screen;
         let mut info = screen.info()?;
         let width = usize::from(info.window.right.abs_diff(info.window.left)) + 1;
         let height = usize::from(info.window.bottom.abs_diff(info.window.top)) + 1;
-        let prompt_len = self.prompt.text.len();
-        let layout = Layout::input(&self.prompt_glyphs, glyphs, cursor, width);
+        let footprint = self.footprint(&info)?;
+        let (prompt, prompt_glyphs) = prompt_override.unwrap_or((self.prompt, &self.prompt_glyphs));
+        let prompt_len = prompt.text.len();
+        let layout = Layout::input(prompt_glyphs, glyphs, cursor, width);
         self.first = layout.first_visible(self.first, height);
         let rows = layout.rows.len().min(height) as i16;
-        let footprint = self.footprint(&info)?;
         let mut top = footprint.start;
         for y in top.saturating_add(rows)..footprint.end {
             screen.erase_row(&info, y)?;
@@ -134,10 +154,8 @@ impl<'a> InputView<'a> {
             painted.clear();
             if row.start < prompt_len {
                 let range = row.start..row.end.min(prompt_len);
-                let text = self
-                    .prompt_glyphs
-                    .row_text(&self.prompt.text, &range, width);
-                screen.write_prompt(self.prompt, range.start, text)?;
+                let text = prompt_glyphs.row_text(&prompt.text, &range, width);
+                screen.write_prompt(prompt, range.start, text)?;
                 painted.push_str(text);
             }
             let input = row.start.saturating_sub(prompt_len)..row.end.saturating_sub(prompt_len);

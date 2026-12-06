@@ -15,6 +15,7 @@ winzsh starts in interactive mode when both standard input and output are connec
 | --- | --- |
 | ← / →, Home / End | Move the cursor within the input line. |
 | ↑ / ↓ | Recall the previous or next history entry. |
+| Ctrl+R | Search this session's history. Press again for an older match. |
 | Tab | Complete a command name or path. At the end of a line, include history matches. Press repeatedly to cycle through the options. |
 | Ctrl+C | Cancel the line you're editing. When an external command is running, Windows handles the console event; winzsh returns to the prompt when the command exits. |
 | Ctrl+D or Ctrl+Z | Exit the shell when pressed on an empty line. |
@@ -22,6 +23,12 @@ winzsh starts in interactive mode when both standard input and output are connec
 For example, after running `cargo test --locked --all-targets`, type `cargo test --l` and press Tab to complete the command from history. Tab doesn't run it: you can edit it further or press Enter to run it.
 
 Matching command names and paths come first, followed by history entries from this session, newest first. A history entry must start with the exact text you've entered up to the cursor, including case, spaces, and quotes. On an empty or whitespace-only line, or when the cursor is in the middle of a line, Tab only offers regular completion.
+
+## Search command history
+
+Press Ctrl+R and type a query. The search ignores case and matches characters in order, even if they aren't next to each other. For example, `ctlat` can find `cargo test --locked --all-targets`. The newest match appears first; press Ctrl+R again for an older one.
+
+Press Enter to run the displayed command, or Tab to bring it into the input line without running it. If there is no match, Enter does nothing. Press Esc to return to the line and cursor position you had before searching, or Ctrl+C to discard the line.
 
 ## Save your settings for future sessions
 
