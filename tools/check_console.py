@@ -14,14 +14,22 @@ def check_prompt_history(root, exe, host):
     # without ever blocking the writer on a full pipe.
     env = {**os.environ, "HOME": str(root), "USERPROFILE": str(root), "PATH": str(root),
            "PROMPT": r"\e[32m作業\e[0m 🌏 ", "PROMPT_COMMAND": ""}
-    with (root / "terminal.vt").open("w+b") as vt:
+    transcript_file = root / "terminal.vt"
+    with transcript_file.open("w+b") as vt:
         with subprocess.Popen([host, "--headless", "--width", "32", "--height", "8",
                                exe, "--no-rc"], cwd=root, env=env,
                               stdin=subprocess.PIPE, stdout=vt) as session:
             try:
-                # Submit text, empty lines, and a command spanning several rows.
+                # Submit and then search for a Unicode command spanning several rows.
                 value = "か\u3099👩‍💻" * 10
-                session.stdin.write(f"echo 🦀\r\r\recho {value} > result\r\x03exit\r".encode())
+                session.stdin.write(f"echo 🦀\r\r\recho {value} >> result\r\x12か👩‍💻🦀".encode())
+                session.stdin.flush()
+                deadline = monotonic() + 8
+                while b"reverse-i-search" not in transcript_file.read_bytes():
+                    if monotonic() >= deadline or session.poll() is not None:
+                        raise RuntimeError("missing history search prompt in console transcript")
+                    sleep(0.01)
+                session.stdin.write(b"\x7f\r\x03exit\r")
                 session.stdin.flush()
                 session.wait(timeout=12)
             finally:
@@ -30,8 +38,8 @@ def check_prompt_history(root, exe, host):
                     session.wait(timeout=8)
         vt.seek(0)
         transcript = vt.read().decode("utf-8")
-    if (root / "result").read_bytes() != (value + "\n").encode():
-        raise RuntimeError("confirmed Unicode command differs from input")
+    if (root / "result").read_bytes() != ((value + "\n") * 2).encode():
+        raise RuntimeError("confirmed or recalled Unicode command differs from input")
     if "🌏" not in transcript or "🦀" not in transcript or "\ufffd" in transcript:
         raise RuntimeError("missing or replaced Unicode in the console transcript")
 
@@ -77,6 +85,18 @@ def check(root, exe, probe_source):
             expect("picked", b"pick-old-edited\n", "echo pick-\t\t-edited > picked\r")
             # Up/Down should restore a draft even after Tab recalled a line.
             expect("draft", b"pick-new\n", "echo pick-n\t\x1b[A\x1b[B > draft\r")
+            # Search backwards by non-consecutive characters, ignoring case.
+            expect("search-run", b"older\n", "echo older >> search-run\r")
+            expect("search-run", b"older\nnewer\n", "echo newer >> search-run\r")
+            expect("search-run", b"older\nnewer\nolder\n", "\x12ECSR\x12\r")
+            send("echo fuzzy-edit\r")
+            expect("search-edit", b"fuzzy-edit\n", "\x12fzED\t > search-edit\r")
+            # Enter with no match must leave the draft untouched. Esc restores its caret.
+            # Send Esc as a Win32 key record so it can't combine with the next byte as Alt+b.
+            esc = "\x1b[27;1;27;1;0;1_"
+            expect("search-cancel", b"abc\n",
+                   f"echo ac\x1b[D\x12zzzz-no-match\r{esc}b\x1b[C > search-cancel\r")
+            expect("search-interrupt", b"ok\n", "echo wrong > stale\x12ecs\x03echo ok > search-interrupt\r")
             # A single directory completion still allows the next Tab to descend.
             (root / "nested").mkdir()
             (root / "nested" / "leaf").touch()
