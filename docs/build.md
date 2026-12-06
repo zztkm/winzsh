@@ -1,21 +1,21 @@
 ---
-title: ソースからビルドする
+title: Building from source
 post_slug: build
-og_image: og/build.png
-description: Windows 11 x64 で winzsh のソースを取得し、Rust と MSVC でビルドして起動する手順。
+og_image: og/docs.png
+description: Get the winzsh source code, build it with Rust and MSVC, and run it on Windows 11 x64.
 ---
 
-# ソースからビルドする
+# Building from source
 
-winzsh の変更を手元で試すための手順です。使い始めるだけならビルド環境は必要ありません。[はじめに](index.html) の手順で配布版をダウンロードしてください。
+Follow these steps to try changes to winzsh locally. You don't need a build environment just to use the shell. To download a release instead, see [Getting started](index.html).
 
-## 準備
+## Prerequisites
 
-Windows 11 x64 に Git、[rustup](https://rustup.rs/)、MSVC のビルド環境を用意します。MSVC と Windows SDK は、Visual Studio Build Tools の「C++ によるデスクトップ開発」からインストールできます。
+On Windows 11 x64, install Git, [rustup](https://rustup.rs/), and the MSVC build tools. You can install MSVC and the Windows SDK through the **Desktop development with C++** workload in Visual Studio Build Tools.
 
-## ビルドと起動
+## Build and run
 
-PowerShell で次のコマンドを実行します。すでにクローンしている場合は、リポジトリのルートで `cargo build` の行から始めてください。rustup は `rust-toolchain.toml` で指定された Rust を使用します。
+Run the following commands in PowerShell. If you've already cloned the repository, start with `cargo build` from the repository root. rustup uses the Rust version pinned in `rust-toolchain.toml`.
 
 ```powershell
 git clone https://github.com/zztkm/winzsh.git
@@ -24,4 +24,4 @@ cargo build --locked --release
 .\target\release\winzsh.exe
 ```
 
-winzsh のプロンプトで `version` を入力すると、ビルドしたバージョンを確認できます。`exit` で PowerShell に戻ります。
+At the winzsh prompt, type `version` to check the version you built. Type `exit` to return to PowerShell.

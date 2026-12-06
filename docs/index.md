@@ -1,19 +1,19 @@
 ---
-title: はじめに
+title: Getting started
 post_slug: index
-og_image: og/index.png
-description: winzsh の特徴と、Windows 11 x64 で GitHub Releases の配布版を起動し、最初のコマンドを試す手順。
+og_image: og/docs.png
+description: Install winzsh from GitHub Releases on Windows 11 x64 and try your first commands.
 ---
 
-# はじめに
+# Getting started
 
-winzsh は、Windows のパスとコマンドを bash や zsh に似た操作感で使える、Windows 11 x64 向けの対話シェルです。WSL や MSYS は必要ありません。
+winzsh is an interactive shell for Windows 11 x64 that lets you use Windows paths and commands with a familiar bash- or zsh-like feel. It does not require WSL or MSYS.
 
-![winzsh で ls と git status を実行した画面](winzsh-screenshot.png)
+![Running ls and git status in winzsh](winzsh-screenshot.png)
 
-## winzsh の操作例
+## Try winzsh
 
-**Windows のパスで移動する。** 次は `C:\` から始めたときの画面です。空白を含むパスは引用符で囲み、バックスラッシュはそのまま書きます。`cd -` で一つ前の場所に戻ると、プロンプトの現在地も変わります。
+**Navigate using Windows paths.** This example starts in `C:\`. Quote paths that contain spaces and write backslashes as they are. Use `cd -` to go back to the previous directory. The prompt updates to show where you are.
 
 ```text
 C:\> cd "C:\Program Files"
@@ -24,7 +24,7 @@ C:\
 C:\>
 ```
 
-**Windows のコマンドをパイプでつなぐ。** `tasklist.exe` が表示するプロセスのうち、`findstr.exe` でエクスプローラーの行だけを取り出します。プロセス ID やメモリ使用量は実行時によって変わります。
+**Pipe one Windows command into another.** `tasklist.exe` lists running processes, and `findstr.exe` filters the list to the Windows Explorer entry. The process ID and memory usage will vary.
 
 ```text
 C:\> tasklist.exe | findstr.exe /i explorer.exe
@@ -32,7 +32,7 @@ explorer.exe                  9000 Console                    6    468,016 K
 C:\>
 ```
 
-**Tab で補完し、↑ で履歴を呼び戻す。** `wher` まで入力して Tab を押すと `where` と空白が入ります。続けて `cmd.exe` と入力して Enter を押すと、その場所が表示されます。次のプロンプトでは ↑、Enter の順に押すだけで同じコマンドをもう一度実行できます。
+**Complete with Tab and recall with ↑.** Type `wher` and press Tab to complete `where` followed by a space. Then type `cmd.exe` and press Enter to find its path. At the next prompt, press ↑ and then Enter to run the same command again.
 
 ```text
 C:\> where cmd.exe
@@ -42,19 +42,17 @@ C:\Windows\System32\cmd.exe
 C:\>
 ```
 
-## GitHub Releases からインストールする
+## Install from GitHub Releases
 
-インストーラーやスクリプトは用意していません。AI などを利用して GitHub Releases からバイナリを取得しインストールしてください。
+1. Choose a version on [winzsh GitHub Releases](https://github.com/zztkm/winzsh/releases). Releases marked **Pre-release** are development builds.
+2. Download `winzsh-windows-x64.zip` from **Assets** and extract it to a folder of your choice.
+3. Open PowerShell in the folder containing the extracted `winzsh.exe` and run `.\winzsh.exe`. When you see the working directory followed by `>`, you can enter winzsh commands.
 
-1. [winzsh の GitHub Releases](https://github.com/zztkm/winzsh/releases) で使いたいバージョンを選びます。「Pre-release」は開発版です。
-2. **Assets** から `winzsh-windows-x64.zip` をダウンロードし、好きなフォルダーに展開します。
-3. 展開した `winzsh.exe` があるフォルダーで PowerShell を開き、`.\winzsh.exe` を実行します。作業ディレクトリと `>` が表示されたら、winzsh にコマンドを入力できます。
+To add winzsh as a Windows Terminal profile, set the profile's **Command line** to the absolute path to the extracted `winzsh.exe`.
 
-Windows Terminal のプロファイルに登録する場合は、「コマンド ライン」に展開した `winzsh.exe` の絶対パスを指定してください。
+## Update winzsh
 
-## 配布版を更新する
-
-展開先のフォルダーで PowerShell を開き、次のコマンドを実行します。`--check` は候補のバージョンを表示するだけで、ZIP のダウンロードやファイルの変更は行いません。
+Open PowerShell in the folder where you extracted winzsh and run the following commands. `--check` only reports the available update; it does not download a ZIP or change any files.
 
 ```powershell
 .\winzsh.exe self update --check
@@ -62,14 +60,14 @@ Windows Terminal のプロファイルに登録する場合は、「コマンド
 .\winzsh.exe --version
 ```
 
-公式の GitHub Releases のうち、正式版を使っている場合は正式版のみ、開発版なら開発版も含めて、今より新しいバージョンを選びます。更新にはインターネット接続と展開先への書き込み権限が必要です。
+winzsh looks for a newer version on the official GitHub Releases page. A stable build considers only stable releases; a development build also considers prereleases. Updating requires internet access and permission to write to the folder.
 
-更新するのはコマンドで指定した実行ファイルだけです。ZIP の SHA-256 と中の実行ファイルのバージョンを確認してから差し替えます。すでに開いている winzsh はそのまま使え、新しいバージョンは次回の起動から使われます。
+The updater replaces only the executable you invoked. It verifies the ZIP's SHA-256 checksum and the version of the executable inside it first. Any open winzsh sessions keep running as before; the new version takes effect the next time you launch it.
 
-以前の実行ファイルは同じフォルダーに `.bak` として保存されます（パスは更新時に表示されます）。戻すには winzsh をすべて終了してから、新しい実行ファイルを別名に移し、バックアップを元の名前に戻してください。バックアップが不要になったら削除できます。
+The old executable is saved as a `.bak` file in the same folder. The updater displays its path. To roll back, exit all winzsh sessions, rename the new executable, then rename the backup to the original filename. You can delete the backup when you no longer need it.
 
-## 次に読む
+## Next steps
 
-- [コマンドと構文](commands.html) — コマンドの探し方、変数の展開、パイプとリダイレクト。
-- [対話操作と設定](interactive.html) — Tab 補完や履歴の使い方と、`.winzshrc` による設定。
-- [ソースからビルドする](build.html) — 配布版ではなく、ソースを変更して試したい場合。
+- [Commands and syntax](commands.html): command lookup, variable expansion, pipes, and redirection.
+- [Interactive use and configuration](interactive.html): Tab completion, history, and `.winzshrc`.
+- [Building from source](build.html): build a local copy to try changes to winzsh itself.

@@ -44,7 +44,7 @@ a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
   color: var(--color-neutral-50);
   border-bottom: 2px solid var(--color-teal-500);
 }
-.masthead-inner, .footer, .footer-actions {
+.masthead-inner, .masthead-actions, .footer, .footer-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
