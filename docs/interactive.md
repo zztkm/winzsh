@@ -1,31 +1,31 @@
 ---
-title: 対話操作と設定
+title: Interactive use and configuration
 post_slug: interactive
-og_image: og/interactive.png
-description: winzsh のキー操作と履歴・補完の使い方、.winzshrc でのエイリアスやプロンプトの設定方法。
+og_image: og/docs.png
+description: Use keyboard shortcuts, history, and completion, and configure aliases and prompts with .winzshrc.
 ---
 
-# 対話操作と設定
+# Interactive use and configuration
 
-標準入力と標準出力の両方がコンソールなら、winzsh は対話モードで起動します。入力したコマンドは、そのセッションの履歴から呼び戻せます。
+winzsh starts in interactive mode when both standard input and output are connected to a console. You can recall commands from the current session's history.
 
-## キーボードで操作する
+## Keyboard shortcuts
 
-| キー | 動作 |
+| Key | Action |
 | --- | --- |
-| ← / →、Home / End | 入力行の中でカーソルを移動 |
-| ↑ / ↓ | 前後の履歴を呼び出す |
-| Tab | コマンド名・パスを補完。行末では履歴も候補に加え、繰り返し押して切り替える |
-| Ctrl+C | 編集中の行を取り消す。外部コマンドの実行中は Windows のコンソールイベントに任せ、コマンド終了後にプロンプトへ戻る |
-| Ctrl+D または Ctrl+Z | 空行で押すとシェルを終了 |
+| ← / →, Home / End | Move the cursor within the input line. |
+| ↑ / ↓ | Recall the previous or next history entry. |
+| Tab | Complete a command name or path. At the end of a line, include history matches. Press repeatedly to cycle through the options. |
+| Ctrl+C | Cancel the line you're editing. When an external command is running, Windows handles the console event; winzsh returns to the prompt when the command exits. |
+| Ctrl+D or Ctrl+Z | Exit the shell when pressed on an empty line. |
 
-たとえば `cargo test --locked --all-targets` を実行したあと、`cargo test --l` と入力して Tab を押すと、履歴から残りを補えます。Tab だけでは実行しないので、そのまま編集するか、Enter で実行します。
+For example, after running `cargo test --locked --all-targets`, type `cargo test --l` and press Tab to complete the command from history. Tab doesn't run it: you can edit it further or press Enter to run it.
 
-コマンド名・パスの候補があればそれらが先で、続いてこのセッションの履歴が新しい順に現れます。履歴は行頭からカーソルまでの入力と、大文字・小文字、空白、引用符も含めて一致するものが対象です。空行、空白だけの行、行の途中では通常の補完だけを行います。
+Matching command names and paths come first, followed by history entries from this session, newest first. A history entry must start with the exact text you've entered up to the cursor, including case, spaces, and quotes. On an empty or whitespace-only line, or when the cursor is in the middle of a line, Tab only offers regular completion.
 
-## 設定を次回も使う
+## Save your settings for future sessions
 
-たとえば `alias ll='ls'` をプロンプトで試してから、`%USERPROFILE%\.winzshrc` に次のように保存します。次の対話起動から `ll` でファイル一覧を表示できます。
+Try `alias ll='ls'` at the prompt, then save it in `%USERPROFILE%\.winzshrc` as shown below. The next time you start an interactive session, `ll` will list files.
 
 ```text
 # %USERPROFILE%\.winzshrc
@@ -33,36 +33,36 @@ alias ll='ls'
 export EDITOR=notepad.exe
 ```
 
-`USERPROFILE` が絶対パスでなければ起動設定を読み込みません。作業ディレクトリの `.winzshrc` を代わりに読むことはありません。設定を一時的に使わずに起動するには `winzsh --no-rc` を使います。
+winzsh reads the startup file only if `USERPROFILE` is an absolute path. It does not fall back to a `.winzshrc` in the working directory. To start without loading your settings, use `winzsh --no-rc`.
 
-## プロンプトを変える
+## Customize the prompt
 
-既定のプロンプトは作業ディレクトリを表示します。ホーム（空でない `$HOME`、なければ `%USERPROFILE%`）は `~` に省略されますが、`pwd` の出力はフルパスのままです。
+The default prompt shows the working directory. Your home directory (the nonempty value of `$HOME`, or `%USERPROFILE%` otherwise) appears as `~` in the prompt, but `pwd` still prints the full path.
 
-長いパスやカスタムプロンプトは端末幅に合わせて折り返します。プロンプトが右端まで埋まったときは次の行の先頭から入力できます。折り返しによる改行はコマンドや履歴には入りません。
+Long paths and custom prompts wrap to fit the terminal. If the prompt fills the line, you can type at the start of the next line. Visual line breaks are not part of the command or its history entry.
 
-作業ディレクトリは Soft Teal、末尾の `>` は Amber で表示されます。背景やコマンド出力の色は変わりません。既定の色を無効にしたい場合は、`.winzshrc` に次の行を追加します。
+The default prompt shows the working directory in Soft Teal and the trailing `>` in Amber. It does not change the background or command output colors. To turn off the default colors, add this line to `.winzshrc`:
 
 ```text
 export NO_COLOR=1
 ```
 
-現在地の代わりに固定の文字列を表示するには、`PROMPT` を設定します。末尾の空白を含めると、入力するコマンドと区別しやすくなります。
+To show fixed text instead of the working directory, set `PROMPT`. A trailing space helps separate the prompt from the command you type.
 
 ```text
 export PROMPT="winzsh> "
 ```
 
-`PROMPT` には ANSI SGR による装飾も指定できます。たとえば `export PROMPT='\e[1;32mwinzsh> \e[0m'` は太字の緑を明示します。この装飾は `NO_COLOR` の対象外です。SGR 以外の制御シーケンスは実行しません。
+`PROMPT` also accepts ANSI SGR styling. For example, `export PROMPT='\e[1;32mwinzsh> \e[0m'` explicitly sets bold green. `NO_COLOR` does not affect this styling. The shell does not apply control sequences other than SGR.
 
-### zprompt.exe で現在地や Git ブランチを表示する
+### Show the current directory or Git branch with zprompt.exe
 
-`PATH` 上の `zprompt.exe` を使う場合は、`.winzshrc` に次の行を追加します。
+To use `zprompt.exe` from your `PATH`, add this line to `.winzshrc`:
 
 ```text
 export PROMPT_COMMAND=zprompt.exe
 ```
 
-名前での検索は `PATH` の絶対ディレクトリだけが対象です。場所を固定するには `export PROMPT_COMMAND="${USERPROFILE}\.bin\zprompt.exe"` のように絶対パスを指定します。値はシェルのコマンド列ではなく、一つの呼び出し先です。
+winzsh searches only absolute directories in `PATH` when you specify a name. To pin the location, use an absolute path such as `export PROMPT_COMMAND="${USERPROFILE}\.bin\zprompt.exe"`. The value identifies one executable, not a shell command line.
 
-新しい入力行ごとに指定した exe を引数なしで実行するので、信頼できるファイルを指定してください。UTF-8 の標準出力から末尾の改行だけを除いて表示します。失敗・空出力に加え、起動後 1 秒以内に処理が完了しない場合、出力が 16 KiB を超える場合、子孫が出力パイプを開いたままの場合も、固定の `PROMPT` または既定の表示に戻ります。残った子孫も終了するので、常駐プログラムの起動には使わないでください。今のセッションだけ無効にするには `unset PROMPT_COMMAND` を実行します。
+winzsh runs the executable with no arguments for each new input line, so specify a file you trust. It displays the UTF-8 standard output with trailing newlines removed. It falls back to the fixed `PROMPT` or the default prompt if the program fails, produces no output, takes more than one second after launch, writes more than 16 KiB, or leaves a descendant holding the output pipe open. winzsh also terminates any remaining descendants, so don't use the prompt to launch background services. To turn off the dynamic prompt for the current session, run `unset PROMPT_COMMAND`.

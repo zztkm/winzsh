@@ -12,7 +12,7 @@ An interactive shell for Windows 11 x64 that works directly with Windows paths a
 
 ## Installation
 
-Download `winzsh-windows-x64.zip` from the **Assets** section on [GitHub Releases](https://github.com/zztkm/winzsh/releases), extract the archive, and run `winzsh.exe`. For detailed installation and update instructions, see the [manual](https://zztkm.github.io/winzsh/) (in Japanese).
+Download `winzsh-windows-x64.zip` from the **Assets** section on [GitHub Releases](https://github.com/zztkm/winzsh/releases), extract the archive, and run `winzsh.exe`. For detailed installation and update instructions, see the [manual](https://zztkm.github.io/winzsh/).
 
 ## Documentation
 

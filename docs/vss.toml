@@ -1,6 +1,6 @@
-site_title = "winzsh ドキュメント"
-site_description = "Windows のパスとネイティブコマンドをそのまま使える対話シェル、winzsh の日本語マニュアル。"
-# 公開先の URL（末尾の / は不要）。各ページの post_slug は .html を除く出力パスに合わせる。
+site_title = "winzsh Docs"
+site_description = "The manual for winzsh, an interactive shell for Windows 11 x64."
+# Omit the trailing slash. Use the same post_slug (filename stem) for each English/Japanese pair.
 base_url = "https://zztkm.github.io/winzsh"
 dist = "dist"
 static = "static"

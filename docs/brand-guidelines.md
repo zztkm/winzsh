@@ -1,74 +1,72 @@
 ---
-title: ブランドガイドライン
+title: Brand guidelines
 post_slug: brand-guidelines
-og_image: og/brand-guidelines.png
-description: winzsh のブランドパレットと、配色・コントラスト・デザイントークンの適用指針。
+og_image: og/docs.png
+description: The winzsh brand palette and guidelines for using color, contrast, and design tokens.
 ---
 
 # Brand Color Guidelines
 
 - Version: 1.0
 - Status: Adopted
-- Scope: Windows 向けシェルのブランドカラー
+- Scope: Brand colors for the winzsh Windows shell
 
-## 1. ブランドの思想
+## 1. Brand philosophy
 
 **Fast. Simple. Friendly.**
 
-高速で、シンプルで、親しみやすい Windows 向けシェルを目指す。技術的な信頼感と軽快さを保ちながら、無機質になりすぎず、毎日気軽に使える道具としての印象を大切にする。
+winzsh aims to be a fast, simple, approachable shell for Windows. It should feel dependable and lightweight without feeling sterile: a tool that's easy to reach for every day.
 
-### デザイン原則
+### Design principle
 
 **Bold identity. Gentle experience.**
 
-印象に残る個性、心地よい使用体験。
+Make the brand's public face clear and memorable. Keep the parts people interact with every day calm and refined.
 
-ブランドの顔には明快で記憶に残る表現を、日常的に触れるものには穏やかで洗練された表現を用いる。
-
-| 項目 | 採用方針 |
+| Element | Direction |
 | --- | --- |
-| 配色 | Teal & Amber |
-| スタイル | Minimal |
-| ニュートラル | Teal Neutral |
-| ビジュアル表現 | Solid × Soft Contrast |
+| Palette | Teal & Amber |
+| Style | Minimal |
+| Neutrals | Teal Neutral |
+| Visual direction | Solid × Soft Contrast |
 
-## 2. コアパレット (Core Palette)
+## 2. Core palette
 
-以下の9色を公式ブランドカラーとする。ロゴ、公式サイト、README、ドキュメント、SNS、告知画像などでは、原則としてコアパレットを優先する。
+These nine colors make up the official brand palette. Prefer them for the logo, website, README, documentation, social media, and announcement graphics.
 
-カラーコードは sRGB の6桁 HEX 表記とする。
+Color codes use six-digit sRGB hex notation.
 
-| カラー名 | HEX | トークン | 役割 |
+| Color | Hex | Token | Role |
 | --- | --- | --- | --- |
-| **Ocean Teal** | `#1FA3A3` | `teal-500` | メインカラー。軽快さ、信頼感、洗練、ブランドの象徴 |
-| **Amber** | `#F2B84B` | `amber-500` | アクセント。温かみ、親しみやすさ、遊び心 |
-| Deep Teal | `#167C7C` | `teal-700` | 濃いブランドカラー。明るい背景上での強調など |
-| Soft Teal | `#7FD6D2` | `teal-300` | 柔らかなブランドカラー。暗い背景上での強調など |
-| Snow | `#F5F9F9` | `neutral-50` | 明るく柔らかな背景 |
-| Mist | `#E1EBEB` | `neutral-100` | 補助背景、装飾的な境界線 |
-| Slate | `#52696B` | `neutral-600` | 補助文字、ニュートラルな強調 |
-| Deep Slate | `#223437` | `neutral-800` | 暗い補助背景 |
-| Midnight | `#172426` | `neutral-900` | 暗い背景、明るい背景上の主要文字 |
+| **Ocean Teal** | `#1FA3A3` | `teal-500` | Primary color and brand signature. Feels light, dependable, and refined. |
+| **Amber** | `#F2B84B` | `amber-500` | Accent. Adds warmth, approachability, and playfulness. |
+| Deep Teal | `#167C7C` | `teal-700` | Dark brand color, for emphasis on light backgrounds. |
+| Soft Teal | `#7FD6D2` | `teal-300` | Soft brand color, for emphasis on dark backgrounds. |
+| Snow | `#F5F9F9` | `neutral-50` | Soft, light background. |
+| Mist | `#E1EBEB` | `neutral-100` | Secondary background and decorative borders. |
+| Slate | `#52696B` | `neutral-600` | Secondary text and neutral emphasis. |
+| Deep Slate | `#223437` | `neutral-800` | Dark secondary background. |
+| Midnight | `#172426` | `neutral-900` | Dark background or primary text on light backgrounds. |
 
 ### Ocean Teal
 
-ブランドを認識させる中心色。青と緑のバランスを取り、モダンさと親しみやすさを表現する。ロゴやブランドを象徴するグラフィックのほか、コントラストを確保できる主要な強調に使用する。
+The color people should associate with winzsh. Its balance of blue and green feels modern and approachable. Use it in the logo, in recognizable brand graphics, and for primary emphasis where it has enough contrast.
 
 ### Amber
 
-ブランドの個性を補う差し色。ロゴの一部分、新機能、リリース情報など、特別な意味を持たせたい場面に限定して使用する。通常の操作や警告を示すための色としては定義しない。
+An accent that adds character. Reserve it for elements that deserve special attention, such as part of the logo, a new feature, or release news. Amber is not a designated color for routine actions or warnings.
 
 ### Teal Neutral
 
-わずかにティールの色味を含んだニュートラルカラー。背景や文字を中心に構成し、強いブランドカラーを多用せずとも一貫した世界観を作る。
+Neutrals with a slight teal tint. Use them mostly for backgrounds and text to build a consistent look without relying heavily on strong brand colors.
 
-## 3. 拡張パレット (Extended Color Scale)
+## 3. Extended color scale
 
-開発・制作向けに、Teal、Amber、Neutral の3系統をそれぞれ11段階で定義する。合計33色であり、コアパレット9色を含む（追加色は24色）。
+For design and development, the Teal, Amber, and Neutral families each have 11 steps. The 33 colors include the nine core colors, leaving 24 additional colors.
 
-数値が小さいほど明るく、大きいほど暗い。`50` と `950` は両端の色であり、数値は順序を表すラベルであって、知覚的な明度差の等間隔性を保証するものではない。
+Lower numbers are lighter and higher numbers are darker. `50` and `950` mark the two ends of the scale. The numbers indicate order, not equal steps in perceived lightness.
 
-**太字**はコアパレットに含まれる色を示す。
+**Bold** values are part of the core palette.
 
 | Step | `teal` | `amber` | `neutral` |
 | ---: | --- | --- | --- |
@@ -84,69 +82,69 @@ description: winzsh のブランドパレットと、配色・コントラスト
 | 900 | `#0B3C3F` | `#68430E` | **`#172426`** |
 | 950 | `#072629` | `#3F2708` | `#0C1517` |
 
-拡張パレットは、コアパレットだけでは表現できない濃淡や状態差が必要な場合に使用する。新しいブランドカラーを任意に追加する前に、既存のスケールを検討する。
+Use the extended palette when the core palette does not have the shades or state distinctions you need. Check the existing scale before adding a new brand color.
 
-## 4. 色の使用割合 (Color Balance)
+## 4. Color balance
 
-| 色の系統 | 目安 | 意図 |
+| Color family | Guideline | Purpose |
 | --- | ---: | --- |
-| Neutral | 80% | シンプルさ、快適さ、余白 |
-| Teal | 15% | ブランドの個性、主要な強調 |
-| Amber | 5% | 特別感、遊び心 |
+| Neutral | 80% | Simplicity, comfort, and breathing room. |
+| Teal | 15% | Brand identity and primary emphasis. |
+| Amber | 5% | Special emphasis and playfulness. |
 
-80 : 15 : 5 はデザイン全体の視覚的なバランスの目安であり、厳密な面積制約ではない。アンバーを必ず使用する必要はない。ロゴや告知画像など認知を目的とした表現では、ティールを大胆に使用してよい。
+The 80 : 15 : 5 ratio is a guide to the overall visual balance, not a strict rule about surface area. Amber is optional. Use teal more boldly where recognition is the goal, such as in logos and announcement graphics.
 
-## 5. ビジュアル表現 (Visual Direction)
+## 5. Visual direction
 
-### Solid — ブランドの顔
+### Solid — the public face of the brand
 
-明快な単色とコントラストで、印象に残る個性を表現する。
+Use clear, solid colors and contrast to create a memorable identity.
 
-- 用途：ロゴ、アプリアイコン、ファビコン、SNS、告知画像。
-- 配色例：Ocean Teal の背景と Midnight のシンボル。
-- 小さなサイズでも色や形を識別できるよう、装飾を抑える。
+- Use for logos, app icons, favicons, social media, and announcement graphics.
+- Example: a Midnight symbol on an Ocean Teal background.
+- Limit decoration so colors and shapes remain recognizable at small sizes.
 
-### Soft Contrast — ブランドの日常
+### Soft Contrast — the everyday experience
 
-柔らかなニュートラルカラーを主体とし、必要な部分だけティールやアンバーで強調する。
+Use soft neutrals for most of the design and add teal or amber only where emphasis helps.
 
-- 用途：公式サイト、ドキュメント、日常的に触れる UI のデザイン方針。
-- 明るい配色例：Snow の背景、Midnight の文字、Deep Teal の強調。
-- 暗い配色例：Midnight の背景、Snow の文字、Soft Teal の強調。
+- Use for the official website, documentation, and everyday UI design.
+- Light example: Snow background, Midnight text, and Deep Teal accents.
+- Dark example: Midnight background, Snow text, and Soft Teal accents.
 
-原則としてグラデーションに頼らず、単色、余白、コントラストによってブランドを表現する。ロゴの具体的な形状や UI のデフォルト配色は、本書では確定しない。
+Favor solid colors, spacing, and contrast over gradients. These guidelines do not prescribe a logo shape or default UI colors.
 
-## 6. 視認性とアクセシビリティ
+## 6. Legibility and accessibility
 
-文字と背景の組み合わせは、通常サイズの文字でコントラスト比 4.5:1 以上、大きな文字で 3:1 以上を基本目安とする（WCAG AA のコントラスト基準を参照）。重要な情報は色だけで伝えず、必要に応じて文字、記号、形状を併用する。
+As a rule of thumb, aim for a contrast ratio of at least 4.5:1 for regular text and 3:1 for large text, as specified by WCAG AA. Don't convey important information through color alone. Combine it with text, symbols, or shapes where needed.
 
-以下は指定の HEX 値を sRGB の相対輝度から計算した参考値。比率は小数第2位に丸めて表示する。
+The table gives reference ratios calculated from the relative luminance of the specified sRGB values, rounded to two decimal places.
 
-| 前景色 | 背景色 | 比率 | 通常文字の目安 |
+| Foreground | Background | Ratio | Regular text |
 | --- | --- | ---: | --- |
-| Deep Teal | Snow | 4.70:1 | 適合 |
-| Slate | Snow | 5.51:1 | 適合 |
-| Midnight | Snow | 15.04:1 | 適合 |
-| Ocean Teal | Midnight | 5.18:1 | 適合 |
-| Soft Teal | Midnight | 9.46:1 | 適合 |
-| Snow | Deep Slate | 12.27:1 | 適合 |
-| Amber | Midnight | 8.91:1 | 適合 |
-| Midnight | Ocean Teal | 5.18:1 | 適合 |
-| `amber-800` | Snow | 5.05:1 | 適合 |
-| `amber-800` | Mist | 4.40:1 | 不適合 |
-| Ocean Teal | Snow | 2.90:1 | 不適合 |
-| Amber | Snow | 1.69:1 | 不適合 |
+| Deep Teal | Snow | 4.70:1 | Pass |
+| Slate | Snow | 5.51:1 | Pass |
+| Midnight | Snow | 15.04:1 | Pass |
+| Ocean Teal | Midnight | 5.18:1 | Pass |
+| Soft Teal | Midnight | 9.46:1 | Pass |
+| Snow | Deep Slate | 12.27:1 | Pass |
+| Amber | Midnight | 8.91:1 | Pass |
+| Midnight | Ocean Teal | 5.18:1 | Pass |
+| `amber-800` | Snow | 5.05:1 | Pass |
+| `amber-800` | Mist | 4.40:1 | Fail |
+| Ocean Teal | Snow | 2.90:1 | Fail |
+| Amber | Snow | 1.69:1 | Fail |
 
-- 明るい背景上の通常文字には Ocean Teal をそのまま使わず、Deep Teal などを使用する。
-- 明るい背景上でアンバーを文字として使う必要がある場合は、背景に応じて拡張パレットの濃い色を選び、コントラストを確認する。
-- ティールやアンバーを背景にする場合も、文字色とのコントラストを確認する。
-- 半透明、ホバー状態、境界線、フォーカス表示などは実際の背景との組み合わせで別途確認する。
+- On light backgrounds, use Deep Teal or another darker option for regular text instead of Ocean Teal.
+- If you need amber text on a light background, choose a darker shade from the extended palette and check its contrast against that background.
+- When using teal or amber as a background, check its contrast with the text color as well.
+- Check translucency, hover states, borders, and focus indicators against their actual backgrounds.
 
-この表は色の組み合わせに対する確認であり、Webサイトやソフトウェア全体のアクセシビリティ適合を保証するものではない。
+The table checks individual color pairs. It does not guarantee accessibility compliance for a website or application.
 
-## 7. 実装用デザイントークン
+## 7. Design tokens for implementation
 
-以下は拡張パレットの CSS Custom Properties による定義例。技術スタックや CSS フレームワークの採用を指定するものではない。他の形式が必要な場合も、同じトークン名と値を使用する。
+This example defines the extended palette as CSS custom properties. It does not require a particular technology stack or CSS framework. Use the same token names and values if you need a different format.
 
 ```css
 :root {
@@ -202,45 +200,45 @@ description: winzsh のブランドパレットと、配色・コントラスト
 }
 ```
 
-これらはブランドの基本色（primitive tokens）とその別名であり、ボタン、エラー、入力欄などの具体的な役割に対応する UI トークンは別途設計する。
+These are primitive brand tokens and their aliases. Define separate semantic UI tokens for roles such as buttons, errors, and inputs.
 
-## 8. 適用ルール
+## 8. Usage rules
 
-デザイナー、開発者、AI コーディングエージェントがブランドに関係する成果物を制作する際は、以下の方針を共通の基準とする。
+Designers, developers, and AI coding agents should follow the same guidelines when creating branded materials:
 
-- Ocean Teal をブランドの中心に据える。
-- Amber はブランドの象徴や特別な情報の強調に限定する。
-- Teal Neutral を主体とし、色の使用量を抑える。
-- コアパレットを優先し、必要な場合は拡張パレットを使用する。
-- ライトモードとダークモードの両方を考慮する。
-- 視認性を優先し、ブランドカラーを無理に使用しない。
-- ブランドカラーと機能色を分離する。
-- ブランドカラーの変更・追加は本書を更新して明示する。
+- Make Ocean Teal central to the brand.
+- Reserve Amber for brand marks or information that deserves special emphasis.
+- Rely on Teal Neutral and use stronger colors sparingly.
+- Start with the core palette and use the extended palette when needed.
+- Consider both light and dark modes.
+- Prioritize legibility over using a brand color.
+- Keep brand colors separate from functional colors.
+- Document any additions or changes to the brand palette here.
 
-## 9. 今回の設計範囲外
+## 9. Out of scope
 
-以下は別途設計する。ブランドパレットをそのままソフトウェアのデフォルトテーマに適用することは要求しない。
+The following items are designed separately. The software's default theme does not have to use the brand palette directly.
 
-| 項目 | 方針 |
+| Item | Direction |
 | --- | --- |
-| ロゴ・アイコンの形状 | 未決定 |
-| タイポグラフィ | 未決定 |
-| シェルのデフォルト UI デザイン | 別途設計 |
-| プロンプト | 別途設計。Compact（1行型）は候補として扱う |
-| 補完 UI・入力予測・シンタックスハイライト | 別途設計 |
-| シェル自身の機能色 | 別途設計 |
-| ANSI 16色・ターミナルカラーテーマ | 別途設計。オプションの公式テーマとして検討 |
-| 外部コマンドの出力色 | 原則として外部コマンドの責務とし、ブランドによる再着色の対象外とする |
+| Logo and icon shapes | Not decided. |
+| Typography | Not decided. |
+| Default shell UI | Design separately. |
+| Prompt | Design separately. A compact, single-line prompt is one option. |
+| Completion UI, input prediction, and syntax highlighting | Design separately. |
+| Functional colors used by the shell | Design separately. |
+| ANSI 16-color palette and terminal color theme | Design separately. Consider an optional official theme. |
+| External command output colors | External commands normally control their own colors; don't recolor them to fit the brand. |
 
-シェル自身が管理する表示と、ターミナルエミュレーターが管理するテーマを区別する。既存のユーザーテーマをブランドカラーで強制的に上書きする方針は採用しない。
+Distinguish between output controlled by the shell and themes controlled by the terminal emulator. Do not override an existing user theme with brand colors.
 
-## 10. バージョン管理
+## 10. Version history
 
 ### v1.0
 
-- Teal & Amber、Minimal、Teal Neutral を採用。
-- コア9色と、それらを含む拡張33色を定義。
-- Solid × Soft Contrast をビジュアル表現の原則として採用。
-- ブランドカラーとシェルの機能色・デフォルトテーマを分離。
+- Adopted Teal & Amber, Minimal, and Teal Neutral.
+- Defined nine core colors and the 33-color extended scale that includes them.
+- Adopted Solid × Soft Contrast as the visual direction.
+- Kept brand colors separate from functional shell colors and the default theme.
 
-拡張スケールは採用済みの HEX 値を保持しており、OKLCH 等による知覚的な明度差の均一化や、全組み合わせのアクセシビリティ検証は実施していない。将来調整する場合は、既存のコアパレットや成果物との互換性を考慮し、変更内容を明示する。
+The extended scale retains the adopted hex values. Its steps have not been equalized for perceived lightness using a space such as OKLCH, and not every color combination has been tested for accessibility. When adjusting the scale, consider compatibility with the existing core palette and branded materials, and document what changed.

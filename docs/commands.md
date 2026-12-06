@@ -1,126 +1,126 @@
 ---
-title: コマンドと構文
+title: Commands and syntax
 post_slug: commands
-og_image: og/commands.png
-description: winzsh の組み込みコマンド、Windows のパスと変数の書き方、外部コマンドの検索・接続方法。
+og_image: og/docs.png
+description: Learn the winzsh built-in commands, how to write Windows paths and variables, and how to find and connect external commands.
 ---
 
-# コマンドと構文
+# Commands and syntax
 
-winzsh のプロンプトとスクリプトでは同じ構文を使います。
+The winzsh prompt and scripts use the same syntax.
 
-## 起動方法
+## Starting winzsh
 
-以下は、展開先のフォルダーで PowerShell から実行する例です。
+These examples use PowerShell in the folder where you extracted winzsh.
 
-| コマンド | 動作 |
+| Command | Behavior |
 | --- | --- |
-| `.\winzsh.exe` | 標準入力と標準出力が両方ともコンソールなら対話モード。それ以外は標準入力からコマンドを読む |
-| `.\winzsh.exe --no-rc` | 対話モードで起動設定を読み込まない |
-| `.\winzsh.exe --version` | バージョンを表示して終了。起動済みのシェルでは `version` で確認できる |
-| `.\winzsh.exe -c "pwd"` | 指定したコマンドを実行する |
-| `.\winzsh.exe .\example.wz` | UTF-8 のスクリプトを実行する。ファイルの拡張子は自由 |
+| `.\winzsh.exe` | Starts interactively if both standard input and output are connected to a console. Otherwise, reads commands from standard input. |
+| `.\winzsh.exe --no-rc` | Skips the startup file when starting interactively. |
+| `.\winzsh.exe --version` | Prints the version and exits. In a running shell, use `version` instead. |
+| `.\winzsh.exe -c "pwd"` | Runs the specified command. |
+| `.\winzsh.exe .\example.wz` | Runs a UTF-8 script. The file can have any extension. |
 
-非対話実行では、起動設定を読み込まずプロンプトも表示しません。標準入力からコマンドを読む場合、子コマンドの標準入力は既定で EOF になります。子コマンドにデータを渡すには、コマンド列の中で `<` またはパイプを使って入力元を指定してください。`-c` やスクリプトファイルでの実行では、子コマンドが標準入力を引き継ぎます。
+In non-interactive mode, winzsh does not load the startup file or display a prompt. When it reads commands from standard input, child commands see end-of-file on their own standard input by default. Use `<` or a pipe in the command line to give a child command input. With `-c` or a script file, child commands inherit standard input.
 
-## 組み込みコマンド
+## Built-in commands
 
-| コマンド | 用途 |
+| Command | Purpose |
 | --- | --- |
-| `cd [DIR]` | 作業ディレクトリを移動する。引数なしならホームへ移動。`cd -` なら直前の作業ディレクトリに戻り、そのフルパスを表示 |
-| `pushd [DIR]` | 現在地をスタックに保存して移動。引数なしは現在地と直前の保存先を交換 |
-| `popd` | 直前の保存先に戻り、その保存を取り除く |
-| `dirs [-p\|-c]` | 現在地、次に戻る場所の順にフルパスを表示。`-p` は 1 行 1 件、`-c` は現在地を変えず保存先だけを空にする |
-| `pwd` | 現在の作業ディレクトリを表示 |
-| `ls [PATH...]` | ディレクトリの内容などを表示 |
-| `mkdir [-p] [--] DIR...` | ディレクトリを作成。`-p` は不足する親も作成し、既存のディレクトリはそのまま使う |
-| `cp [-r] [--] SRC... DEST` | ファイルをコピー。ディレクトリ（空も含む）には `-r` または `-R` が必要 |
-| `mv [--] SRC... DEST` | 同じボリューム内でファイルやディレクトリを移動・改名 |
-| `touch [-c] [--] PATH...` | アクセス・更新時刻を現在時刻にする。既存ファイルは切り詰めない。未作成なら空ファイルを作る（`-c` ならスキップ） |
-| `rm [-rf] [--] PATH...` | ファイルを削除。ツリーの削除には `-r` / `-R` が必要。`-f` は未作成の項目を無視 |
-| `rmdir [--] DIR...` | 空のディレクトリを削除 |
-| `cat [--] [FILE...]` | 複数ファイルの中身を順に出力。バイナリにも使用可 |
-| `head [-n N] [--] [FILE]` | 先頭 N 行を表示（既定 10、0 以上の整数） |
-| `tail [-n N] [--] [FILE]` | 末尾 N 行を表示（既定 10）。追跡表示 `-f` は非対応 |
-| `which COMMAND...` | コマンド名の解決先を確認 |
-| `echo [ARG...]` | 引数を表示 |
-| `alias [NAME=VALUE...]` | エイリアスを確認・設定 |
-| `unalias [--] NAME...` / `unalias -a` | 指定したエイリアス（`-a` なら全件）を解除。未定義名はエラーとして報告し、他の名前の解除は続ける |
-| `export [NAME=VALUE...]` | 環境変数を確認・設定 |
-| `unset [--] [NAME...]` | 環境変数を空にするのではなく削除する。大小文字は区別せず、未定義名は無視。例: `unset PROMPT_COMMAND` で動的プロンプトを無効化 |
-| `source FILE` | UTF-8 のファイルを現在のシェルで実行。例: `source "$USERPROFILE\.winzshrc"` で設定を再読み込み |
-| `clear` | コンソールの表示領域を消去し、カーソルを左上へ移動。出力先がファイルやパイプなら何も出力しない |
-| `version` | 実行中のシェルのバージョンを `winzsh <バージョン>` の形式で表示 |
-| `exit [STATUS]` | 終了コードを指定してシェルを終了 |
+| `cd [DIR]` | Changes the working directory. Without an argument, goes home. `cd -` goes to the previous working directory and prints its full path. |
+| `pushd [DIR]` | Saves the current directory on the stack and changes directories. Without an argument, swaps the current directory with the top of the stack. |
+| `popd` | Returns to the directory on top of the stack and removes it from the stack. |
+| `dirs [-p\|-c]` | Prints full paths, starting with the current directory and then the directory you would return to first. `-p` prints one entry per line; `-c` clears the stack without changing directories. |
+| `pwd` | Prints the current working directory. |
+| `ls [PATH...]` | Lists directory contents or displays the specified entries. |
+| `mkdir [-p] [--] DIR...` | Creates directories. `-p` creates missing parents and leaves existing directories in place. |
+| `cp [-r] [--] SRC... DEST` | Copies files. Copying directories, even empty ones, requires `-r` or `-R`. |
+| `mv [--] SRC... DEST` | Moves or renames files and directories within the same volume. |
+| `touch [-c] [--] PATH...` | Sets access and modification times to the current time without truncating files. Creates empty files if missing, unless `-c` is given. |
+| `rm [-rf] [--] PATH...` | Deletes files. Use `-r` or `-R` to delete directory trees. `-f` ignores missing entries. |
+| `rmdir [--] DIR...` | Deletes empty directories. |
+| `cat [--] [FILE...]` | Writes the contents of files in order, including binary files. |
+| `head [-n N] [--] [FILE]` | Prints the first N lines. N is a nonnegative integer and defaults to 10. |
+| `tail [-n N] [--] [FILE]` | Prints the last N lines (10 by default). Follow mode (`-f`) is not supported. |
+| `which COMMAND...` | Shows how each command name resolves. |
+| `echo [ARG...]` | Prints its arguments. |
+| `alias [NAME=VALUE...]` | Lists or sets aliases. |
+| `unalias [--] NAME...` / `unalias -a` | Removes the specified aliases (or all aliases with `-a`). An undefined name is reported as an error, but the remaining names are still processed. |
+| `export [NAME=VALUE...]` | Lists or sets environment variables. |
+| `unset [--] [NAME...]` | Removes environment variables rather than setting them to empty strings. Names are case-insensitive, and undefined names are ignored. For example, `unset PROMPT_COMMAND` disables the dynamic prompt. |
+| `source FILE` | Runs a UTF-8 file in the current shell. For example, `source "$USERPROFILE\.winzshrc"` reloads your settings. |
+| `clear` | Clears the visible console and moves the cursor to the upper left. Writes nothing when output goes to a file or pipe. |
+| `version` | Prints the running shell's version as `winzsh <version>`. |
+| `exit [STATUS]` | Exits the shell with the given exit status. |
 
-`cd -` を繰り返すと、2 つのディレクトリを往復できます。`pushd` や `popd` で移動した直後にも使えます。まだ移動していない場合や戻り先がなくなった場合は、現在地を変えずにエラーになります。`-` という名前のディレクトリに入るには `cd .\-` と指定してください。
+Run `cd -` repeatedly to switch between two directories. It also works immediately after moving with `pushd` or `popd`. If there is no previous directory or it no longer exists, the command reports an error without changing the current directory. Use `cd .\-` to enter a directory named `-`.
 
-`pushd "C:\Program Files"` で一時的に移動し、`popd` で元の場所に戻れます。どちらも成功時に `dirs` と同じ一覧を表示します。通常の `cd` は保存先を増やしません。移動先がなくなっていたら現在地とスタックを変更せずエラーにします。番号による回転はサポートしません。`-` や `+` から始まる名前には `pushd -- 名前` を使ってください。
+Use `pushd "C:\Program Files"` to visit a directory temporarily, then `popd` to return. Both commands print the same listing as `dirs` when successful. Ordinary `cd` does not add to the stack. If the destination no longer exists, the command reports an error without changing the current directory or the stack. Numeric stack rotation is not supported. Use `pushd -- NAME` for a directory name starting with `-` or `+`.
 
-`mkdir src tests` は現在地に 2 つのディレクトリを作ります。階層をまとめて作るには `mkdir -p "作業 用\logs"`、`-` で始まる名前には `mkdir -- -logs` と指定します。`-p` を付けない場合、作成先がすでに存在するか親がなければエラーです。複数指定した場合はエラーの後も残りを試します。
+`mkdir src tests` creates two directories in the current directory. Use `mkdir -p "work area\logs"` to create a whole path, and `mkdir -- -logs` for a name starting with `-`. Without `-p`, a destination that already exists or has a missing parent is an error. If you give multiple destinations, `mkdir` continues with the rest after an error.
 
-`cp "メモ 原本.txt" 控え.txt` で複製し、`mv 控え.txt 保存用.txt` で改名できます。`cp a.txt b.txt 保管` のように複数をまとめるには、先に `mkdir 保管` で移動先を用意します。末尾が `\` や `/` の宛先には既存ディレクトリを指定してください。既存ファイルへの上書きやツリーの統合はエラーです。同じ名前へのコピー、ツリー内への再帰コピー、ジャンクションなどの再解析ポイントの転送はできません。コピー中の I/O エラーで一部の出力が残ることがあります。`mv` はボリュームをまたぐ場合は元を残して失敗します。
+Use `cp "original notes.txt" copy.txt` to make a copy, then `mv copy.txt archive.txt` to rename it. To copy several files with `cp a.txt b.txt archive`, first create the destination with `mkdir archive`. A destination ending in `\` or `/` must be an existing directory. Copying or moving does not overwrite files, merge trees, copy a file onto itself, copy a tree into itself, or transfer reparse points such as junctions. An I/O error during a copy can leave partial output. `mv` fails across volumes and leaves the source in place.
 
-`rm` はごみ箱へ移動せず削除します。ジャンクションを削除してもリンク先の内容は削除しません。`rm -r` はディレクトリ内のリンクもたどりません。ルート、現在地、その祖先、末尾が `.` / `..` の指定は削除できません。`rm -f` でもアクセスエラーは失敗です。`touch` は再解析ポイント自体の時刻を変更しません（エラー）。
+`rm` deletes entries without sending them to the Recycle Bin. It removes a junction without deleting the target contents, and `rm -r` does not follow links inside the tree. You cannot remove a root directory, the current directory, its ancestors, or a path ending in `.` or `..`. Access errors still cause `rm -f` to fail. `touch` reports an error rather than changing the timestamps of a reparse point.
 
-### 外部ツールなしで作業する例
+### Work without external tools
 
 ```text
-mkdir 作業
-cd 作業
-touch メモ
-echo TODO: 確認 > メモ
-echo 完了 >> メモ
-cp メモ 控え
-mv 控え 履歴
-cat 履歴 | head -n 1
-tail -n 1 履歴
-rm メモ 履歴
+mkdir work
+cd work
+touch notes
+echo TODO: Review > notes
+echo Done >> notes
+cp notes copy
+mv copy log
+cat log | head -n 1
+tail -n 1 log
+rm notes log
 cd ..
-rmdir 作業
+rmdir work
 ```
 
-`cat`、`head`、`tail` は、ファイルを省略するか `-` を指定すると標準入力から読みます。対話中の入力待ちは Ctrl+C で中断できます。改行コードや最終行の改行の有無は変えません。ファイル名を指定するときは、入力と出力に別のファイルを使ってください（`>` はコマンド実行前に切り詰めます）。
+`cat`, `head`, and `tail` read from standard input when you omit the filename or pass `-`. In interactive mode, press Ctrl+C to stop a command waiting for input. These commands do not change line endings or add a final newline. Use different files for input and output: `>` truncates the output file before the command runs.
 
-## パスと変数を書く
+## Writing paths and variables
 
-ドライブ文字も UNC パスも Windows の表記のまま使えます。スペースを含む引数は引用符で囲んでください。二重引用符の中では変数を展開し、単一引用符の中では文字どおりに扱います。
+Use ordinary Windows notation for drive letters and UNC paths. Quote arguments that contain spaces. Double quotes expand variables; single quotes keep them literal.
 
 ```text
 cd "C:\Program Files"
-export LABEL="作業 フォルダー"
+export LABEL="work folder"
 echo "$LABEL"
 echo '$LABEL'
 ```
 
-最初の `echo` は `作業 フォルダー`、次の `echo` は `$LABEL` を表示します。`${LABEL}` の表記も使えます。展開した値を空白で分割したり、コマンドの構文として読み直したりすることはありません。
+The first `echo` prints `work folder`, and the second prints `$LABEL`. You can also write the variable as `${LABEL}`. Expanded values are not split on whitespace or reparsed as shell syntax.
 
-スクリプトの構文エラーは、たとえば `設定.wz:3: syntax: unclosed quote` のようにファイル名と行番号で示します。その行は実行せず、次の行があれば読み続けます。`source` の内側のエラーは読み込み先の位置です。UTF-8 として読めない行などの読み込みエラーでは、その入力の実行を打ち切ります。
+Script syntax errors include the filename and line number, for example `settings.wz:3: syntax: unclosed quote`. The shell skips that line and continues with the next one. Errors inside `source` refer to the file being read. A read error, such as a line that is not valid UTF-8, stops execution of that input.
 
-## 外部コマンドを探す
+## Finding external commands
 
-`which where.exe` のように指定すると、実際に起動するファイルのパスを確認できます。名前だけで起動する場合は `PATH` のディレクトリを順に検索し、拡張子を省略した場合は各ディレクトリで `PATHEXT` の順を使います。
+Use `which where.exe` to see the path of the file that will run. When you pass only a command name, winzsh checks the directories in `PATH` in order. If you omit the extension, it tries the extensions in `PATHEXT` order within each directory.
 
-`grep` は組み込みではありません。Git for Windows を標準の場所にインストールしている場合は、たとえば `"C:\Program Files\Git\usr\bin\grep.exe" -n TODO メモ` のように、Bash を起動したり `PATH` を変更したりせずに使えます。
+To run `grep` with Git for Windows installed in its default location, you can use `"C:\Program Files\Git\usr\bin\grep.exe" -n TODO notes` without starting Bash or changing `PATH`.
 
-- カレントディレクトリは暗黙には検索しません。そこにあるプログラムは `.\tool.exe` のように指定します。
-- `.cmd` と `.bat` は解決したパスをシステムの `cmd.exe` に渡して起動します。UNC の作業ディレクトリや、パス・引数に `%`、二重引用符、制御文字が含まれる場合は起動できません。
-- `.ps1` は自動では起動しません。`powershell.exe -File .\build.ps1` のようにインタープリターを指定します。
+- winzsh does not implicitly search the current directory. Run a program there with an explicit path such as `.\tool.exe`.
+- winzsh runs `.cmd` and `.bat` files by passing the resolved path to the system `cmd.exe`. It does not launch them from a UNC working directory or when the path or arguments contain `%`, double quotes, or control characters.
+- To run a PowerShell script, specify its interpreter, for example `powershell.exe -File .\build.ps1`.
 
-## コマンドをつなぐ
+## Connecting commands
 
-`|` は左のコマンドの標準出力を右の標準入力に渡します。たとえば、次のコマンドは実行中のプロセスから `explorer.exe` を含む行を表示します。
+`|` connects the standard output of the command on the left to the standard input of the command on the right. This example filters the list of running processes for lines containing `explorer.exe`.
 
 ```text
 tasklist.exe | findstr.exe /i explorer.exe
 ```
 
-外部コマンド間のパイプはバイト列を変換しません。パイプラインの終了コードは最後のコマンドのものです。
+Pipes between external commands pass bytes unchanged. The exit status of a pipeline is the exit status of its last command.
 
-| 構文 | 動作 |
+| Syntax | Behavior |
 | --- | --- |
-| `cmd < input.bin` | ファイルを標準入力として読む |
-| `cmd > out.txt` / `cmd >> out.txt` | 標準出力を上書き／追記する |
-| `cmd 2> err.txt` / `cmd 2>> err.txt` | 標準エラーを上書き／追記する |
-| `a && b` / `a \|\| b` | `a` が成功／失敗した場合だけ `b` を実行する |
-| `a; b` | `a` の後に `b` を実行する |
+| `cmd < input.bin` | Reads standard input from a file. |
+| `cmd > out.txt` / `cmd >> out.txt` | Overwrites a file with standard output or appends to it. |
+| `cmd 2> err.txt` / `cmd 2>> err.txt` | Overwrites a file with standard error or appends to it. |
+| `a && b` / `a \|\| b` | Runs `b` only if `a` succeeds or fails, respectively. |
+| `a; b` | Runs `b` after `a`. |
