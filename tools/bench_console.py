@@ -90,29 +90,29 @@ class Console:
         self.reader.join(timeout=2)
 
 
-def bench(args, root, cases, executables):
+def bench(root, cases, executables, *, console_host, entries, warmup, samples):
     bin_dir = root / "bin"
     bin_dir.mkdir()
     # Empty .exe entries suffice: measuring completion never executes them.
     for name in ("bench-narrowQ.exe", "bench-matchQ.exe"):
         (bin_dir / name).touch()
-    for i in range(args.entries):
+    for i in range(entries):
         (bin_dir / f"bench-matchR-{i:06}.exe").touch()
 
     result = {label: {} for label in executables}
     with ExitStack() as stack:
-        consoles = {label: Console(stack, args.console_host, exe, root)
+        consoles = {label: Console(stack, console_host, exe, root)
                     for label, exe in executables.items()}
         for case in cases:
             prefix, modes = CASES[case]
             conditions = [(label, mode) for mode in modes for label in consoles]
             for label, mode in conditions:
                 result[label][f"{case}/{mode}"] = []
-            for i in range(args.warmup + args.samples):
+            for i in range(warmup + samples):
                 # Interleave builds and balance which condition goes first.
                 for label, mode in conditions if i % 2 == 0 else reversed(conditions):
                     elapsed = consoles[label].sample(prefix, mode)
-                    if i >= args.warmup:
+                    if i >= warmup:
                         result[label][f"{case}/{mode}"].append(elapsed)
             for label, mode in conditions:
                 times = result[label][f"{case}/{mode}"]
@@ -146,7 +146,8 @@ def main():
           f"host={args.console_host}", flush=True)
     target.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="bench-console-", dir=target) as temp:
-        result = bench(args, Path(temp), cases, executables)
+        result = bench(Path(temp), cases, executables, console_host=args.console_host,
+                       entries=args.entries, warmup=args.warmup, samples=args.samples)
     if args.json:
         info = {"windows": platform.version(), "python": platform.python_version(),
                 "host": str(args.console_host), "host_sha256": sha256(args.console_host.read_bytes()).hexdigest(),
