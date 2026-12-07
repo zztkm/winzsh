@@ -96,8 +96,10 @@ def bench(root, cases, executables, *, console_host, entries, warmup, samples):
     # Empty .exe entries suffice: measuring completion never executes them.
     for name in ("bench-narrowQ.exe", "bench-matchQ.exe"):
         (bin_dir / name).touch()
+    # Keep Q as the shared extension in the broad case so that Tab emits
+    # the same marker as the direct-input control without choosing a candidate.
     for i in range(entries):
-        (bin_dir / f"bench-matchR-{i:06}.exe").touch()
+        (bin_dir / f"bench-matchQR-{i:06}.exe").touch()
 
     result = {label: {} for label in executables}
     with ExitStack() as stack:
