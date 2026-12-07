@@ -1,111 +1,71 @@
-use std::{collections::BTreeMap, fs, os::windows::fs::MetadataExt, path::Path};
+use std::{collections::BTreeMap, fs, ops::Range, os::windows::fs::MetadataExt, path::Path};
 
 use crate::{
     batch,
     exec::BUILTINS,
     state::{Shell, requires_explicit_interpreter},
-    syntax::{alias_words, explicit_path},
+    syntax::{
+        Lexeme, Operator, Redirect, decode_word_prefix, explicit_path, leading_operator, lexemes,
+        word_boundary,
+    },
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WordRole {
+    CommandName,
+    Argument,
+    RedirectPath,
+}
+
 struct Target {
-    start: usize,
-    end: usize,
-    command: bool,
+    span: Range<usize>,
+    role: WordRole,
     prefix: String,
 }
 
-const OPERATOR_STARTS: [char; 5] = [';', '|', '&', '<', '>'];
-
 fn target(line: &str, cursor: usize, shell: &Shell) -> Option<Target> {
-    let (left, right) = line.split_at(cursor);
-    let mut start = cursor;
-    let mut word = false;
-    let mut quote = None;
-    let mut command = true;
-    let mut redirect = false;
-    for (i, ch) in left.char_indices() {
-        if let Some(q) = quote {
-            if ch == q {
-                quote = None;
-            }
-            continue;
+    let mut span = cursor..cursor;
+    let mut next_command_word = WordRole::CommandName;
+    let mut needs_redirect_path = false;
+    for (kind, range) in lexemes(line) {
+        if range.start > cursor {
+            break;
         }
-        if ch.is_whitespace() || OPERATOR_STARTS.contains(&ch) {
-            if word {
-                if redirect {
-                    redirect = false;
-                } else {
-                    command = false;
-                }
-            }
-            word = false;
-            match ch {
-                ';' | '|' | '&' => {
-                    command = true;
-                    redirect = false;
-                }
-                '<' | '>' => redirect = true,
-                _ => {}
-            }
-            continue;
-        }
-        if !word {
-            if ch == '#' {
-                return None;
-            }
-            // At a token boundary, 2 belongs to 2>/2>> even when the
-            // cursor is between the 2 and >.
-            if ch == '2' && line[i + 1..].starts_with('>') {
-                continue;
-            }
-            start = i;
-            word = true;
-        }
-        if matches!(ch, '\'' | '"') {
-            quote = Some(ch);
-        }
-    }
-    if !word {
-        if right.starts_with(OPERATOR_STARTS) || right.starts_with("2>") {
-            return None; // Don't insert a word at an existing operator.
-        }
-        start = cursor;
-    }
-    let mut raw = left[start..].to_owned();
-    if let Some(q) = quote {
-        raw.push(q);
-    }
-    let prefix = if raw.is_empty() {
-        String::new()
-    } else {
-        if raw == "~" && !shell.home().is_empty() {
-            raw.push('\\');
-        }
-        let words = alias_words(&raw).ok()?;
-        shell.expand(words.first()?)
-    };
-    let mut end = line.len();
-    for (i, ch) in right.char_indices() {
-        match (quote, ch) {
-            (Some(q), ch) if ch == q => quote = None,
-            (None, '\'' | '"') => quote = Some(ch),
-            (None, ch) if ch.is_whitespace() || OPERATOR_STARTS.contains(&ch) => {
-                end = cursor + i;
+        match kind {
+            // At the end of an existing word, Tab still completes that word
+            // even when an operator immediately follows it.
+            Lexeme::Word if cursor <= range.end => {
+                span = range;
                 break;
             }
-            _ => {}
+            Lexeme::Word if needs_redirect_path => needs_redirect_path = false,
+            Lexeme::Word => next_command_word = WordRole::Argument,
+            Lexeme::Operator(_) if cursor < range.end => return None,
+            Lexeme::Operator(Operator::Redirect(_)) => needs_redirect_path = true,
+            Lexeme::Operator(_) => {
+                next_command_word = WordRole::CommandName;
+                needs_redirect_path = false;
+            }
+            Lexeme::Comment => return None,
         }
     }
-    Some(Target {
-        start,
-        end,
-        command: command && !redirect,
-        prefix,
-    })
+    let role = if needs_redirect_path {
+        WordRole::RedirectPath
+    } else {
+        next_command_word
+    };
+    let raw = &line[span.start..cursor];
+    let raw = if raw == "~" && !shell.home().is_empty() {
+        "~\\"
+    } else {
+        raw
+    };
+    let prefix = shell.expand(&decode_word_prefix(raw).ok()?);
+    Some(Target { span, role, prefix })
 }
 
 fn needs_quote(ch: char) -> bool {
-    ch.is_whitespace() || matches!(ch, '$' | '#' | '\'' | '"' | '<' | '>' | '|' | '&' | ';')
+    word_boundary(ch) || matches!(ch, '$' | '#' | '\'' | '"')
 }
 
 fn quote_word(word: &str) -> String {
@@ -164,13 +124,20 @@ fn common_prefix<'a>(left: &'a str, right: &str) -> &'a str {
 }
 
 fn replace_word(line: &str, target: &Target, name: &str, append_space: bool) -> (String, usize) {
-    let suffix = &line[target.end..];
-    let mut new = format!("{}{}", &line[..target.start], quote_word(name));
-    if append_space && (suffix.is_empty() || suffix.starts_with(OPERATOR_STARTS)) {
+    let suffix = &line[target.span.end..];
+    let next_operator = leading_operator(suffix).map(|(op, _)| op);
+    let mut new = format!("{}{}", &line[..target.span.start], quote_word(name));
+    if append_space && (suffix.is_empty() || next_operator.is_some()) {
         new.push(' ');
     }
     let cursor = new.len();
-    if !append_space && name == "2" && suffix.starts_with('>') {
+    if !append_space
+        && name == "2"
+        && matches!(
+            next_operator,
+            Some(Operator::Redirect(Redirect::Output { .. }))
+        )
+    {
         // Keep 2 an argument rather than changing > or >> to a stderr
         // redirection. Leave the caret before the separator to keep typing.
         new.push(' ');
@@ -211,11 +178,12 @@ impl Completion {
                         // but shouldn't hide a shared unquoted stem.
                         let mut end = rendered.len();
                         if !name.starts_with('~')
-                            && let Some(tail) = common.get(target.start..)
+                            && let Some(tail) = common.get(target.span.start..)
                         {
                             let plain = common_prefix(tail, name);
-                            end = end
-                                .max(target.start + plain.find(needs_quote).unwrap_or(plain.len()));
+                            end = end.max(
+                                target.span.start + plain.find(needs_quote).unwrap_or(plain.len()),
+                            );
                         }
                         common = &common[..end];
                         if common.len() <= line.len() {
@@ -257,7 +225,7 @@ impl Completion {
             })
             .unwrap_or(name.len());
         let common = &name[..end];
-        let comparable = if target.command && !explicit_path(&target.prefix) {
+        let comparable = if target.role == WordRole::CommandName && !explicit_path(&target.prefix) {
             common.strip_prefix(".\\").unwrap_or(common)
         } else {
             common
@@ -281,7 +249,8 @@ impl Completion {
     fn word_candidates(target: &Target, shell: &Shell) -> BTreeMap<String, (String, bool)> {
         let prefix = &target.prefix;
         let mut candidates = BTreeMap::new();
-        let bare_command = target.command && !explicit_path(prefix);
+        let command = target.role == WordRole::CommandName;
+        let bare_command = command && !explicit_path(prefix);
         if bare_command {
             let folded = prefix.to_uppercase();
             for name in BUILTINS
@@ -337,7 +306,7 @@ impl Completion {
                     continue;
                 }
                 let is_dir = entry.path().is_dir();
-                if !is_dir && target.command && (bare_command || !command_ext(shell, &name)) {
+                if !is_dir && command && (bare_command || !command_ext(shell, &name)) {
                     continue;
                 }
                 let dir = if bare_command { ".\\" } else { dir };
@@ -364,6 +333,7 @@ impl Completion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::syntax::alias_words;
 
     struct Temp(std::path::PathBuf);
 
@@ -431,10 +401,11 @@ mod tests {
             );
         }
         for prefix in ["x2>out ", "'2'>out ", "2 >out "] {
-            assert!(
-                !target(&format!("{prefix}ech"), prefix.len() + 3, &shell)
+            assert_eq!(
+                target(&format!("{prefix}ech"), prefix.len() + 3, &shell)
                     .unwrap()
-                    .command
+                    .role,
+                WordRole::Argument
             );
         }
     }
@@ -714,15 +685,54 @@ mod tests {
     }
 
     #[test]
+    fn classifies_the_word_at_the_caret_without_requiring_valid_syntax() {
+        use WordRole::{Argument, CommandName, RedirectPath};
+
+        let shell = Shell::new().unwrap();
+        let cases = [
+            ("2>^", Some((RedirectPath, "", ""))),
+            ("2>er^ror echo", Some((RedirectPath, "er", "error"))),
+            ("2>err ^ech", Some((CommandName, "", "ech"))),
+            ("echo ^2>>out", None),
+            ("echo 2^>>out", None),
+            ("echo 2>^>out", None),
+            ("echo 2>>^out", Some((RedirectPath, "", "out"))),
+            ("echo x2^>out", Some((Argument, "x2", "x2"))),
+            ("echo |^", Some((CommandName, "", ""))),
+            ("echo ^# comment", None),
+            ("echo path#^name", Some((Argument, "path#", "path#name"))),
+            (
+                r#"echo "日>^本 | x"#,
+                Some((Argument, "日>", r#""日>本 | x"#)),
+            ),
+        ];
+        for (marked, expected) in cases {
+            let (left, right) = marked.split_once('^').unwrap();
+            let line = format!("{left}{right}");
+            let actual = target(&line, left.len(), &shell);
+            assert_eq!(
+                actual
+                    .as_ref()
+                    .map(|t| (t.role, t.prefix.as_str(), &line[t.span.clone()])),
+                expected,
+                "{marked}"
+            );
+        }
+    }
+
+    #[test]
     fn detects_path_and_command_positions() {
         let shell = Shell::new().unwrap();
         let t = target("echo x | wh", 11, &shell).unwrap();
-        assert!(t.command);
+        assert_eq!(t.role, WordRole::CommandName);
         assert_eq!(t.prefix, "wh");
         let t = target(r#"echo 'C:\Program Files\foo' tail"#, 16, &shell).unwrap();
-        assert!(!t.command);
+        assert_eq!(t.role, WordRole::Argument);
         assert_eq!(t.prefix, "C:\\Program");
-        assert_eq!(t.end, 27);
-        assert!(!target("echo > out", 10, &shell).unwrap().command);
+        assert_eq!(t.span, 5..27);
+        assert_eq!(
+            target("echo > out", 10, &shell).unwrap().role,
+            WordRole::RedirectPath
+        );
     }
 }
