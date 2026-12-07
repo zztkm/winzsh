@@ -73,6 +73,57 @@
 - **次期仕様（P3 / 大）**: 関数と `$()` は SPEC の評価時期・状態分離・末尾改行の規則に沿って進める。まず複数行の入力境界と遅延評価をパーサーテストにし、その後に関数版プロンプトへ接続する。
 - 補完は PATH の列挙自体を毎回行うため、低速なネットワーク PATH や空の入力からの全件提示は別の負荷。実ネットワーク共有、コールドキャッシュ、長期常駐、IME、フォント・DPI・リサイズの組み合わせは今回未検証。
 
+## 性能のゴールデンファイル
+
+前回採用した Windows x64 計測は [`benchmarks/windows-x64.json`](benchmarks/windows-x64.json) に置く。Windows x64・Windows 版 Python 3・プロジェクト指定の Rust で、リポジトリのルートから次を実行する。release ビルドもスクリプトに含む。
+
+```text
+python tools/bench.py --update
+git diff -- benchmarks/windows-x64.json
+```
+
+採用する場合だけ JSON をコミットする。試しに測るだけなら `python tools/bench.py` は `target/windows-x64.json` に書き、追跡中の値には触れない。全ケースの計測と出力検証が済むまでは JSON を更新しない。過去の採用値同士は `git diff <以前のコミット> <以降のコミット> -- benchmarks/windows-x64.json` で比較できる。
+
+| ケース | 計時範囲と検証 |
+| --- | --- |
+| `startup/exit`、`ls/to-file` | プロセス起動から終了まで。空の専用プロファイルで `-c "exit 0"` と 5,000 ファイルの一覧出力を計測。後者は順序を含め全バイトを照合する。 |
+| `script/builtin`、`script/external` | 1 スクリプトで `echo ok`、または専用 PATH から `winzsh -c "echo ok"` を 32 回実行。32 行の出力を照合。ms/command は親の起動と stdout の受信を含む全体の中央値を回数で割った値。 |
+| `copy/direct`、`copy/pipe` | 4 MiB の固定バイナリを `cat input > result` と `cat input \| cat > result` でコピー。全バイトを照合。MiB/s は起動とファイル I/O 込みの中央値から算出する。 |
+| `console/*` | 下記の専用 conhost で 1 キー送信から VT 出力受信までを計時。短い行・折り返し行の編集、少数・多数候補の Tab と直接入力の対照。GUI 表示完了までの時間ではない。 |
+
+プロセス系は 3 回、対話系は 5 回予熱する。JSON の `summary` に回数・中央値・p95（nearest rank）、`samples_ms` に予熱を除く全試行の経過ミリ秒を実行順で残す。専用ファイルの準備と出力照合は計時外。差は合否条件にしない。比較時はまず `parameters`・ビルド・実行環境を確認し、ローカルと CI、ランナーイメージの違う結果などの差を製品の変化と取り違えないこと。
+
+### PR で CI の計測結果を次の基準にする手順
+
+比較の基準は直前の CI 実行ではなく、最後に Git にコミットした `benchmarks/windows-x64.json`。**性能に関わる変更を採用すると決めたら、同じ PR の最後に、そのコードの計測結果をコミットする。** 差を確認するだけのときや、性能に関係のない変更では更新しない。
+
+1. コードの変更を `gh stack submit` で PR に反映する。PR の **Checks → Windows x64 golden benchmark** を開き、成功した実行の **Show changes against the committed measurement** で差分を確認する。採用する実行の URL `…/actions/runs/<実行ID>/job/…` から、`runs/` の直後の数字を控える。
+2. その PR のブランチで、リポジトリのルートから次を実行する（PowerShell）。ローカルで測り直すのではなく、CI が生成した JSON を使う。
+
+   ```powershell
+   $runId = Read-Host 'Benchmarks の実行ID'
+   $dir = "target/bench-result-$runId"
+   gh run download $runId -n benchmark-windows-x64 -D $dir
+   if ($LASTEXITCODE -ne 0) { throw 'artifact を取得できませんでした' }
+   $candidate = "$dir/windows-x64.json"
+   $report = Get-Content -Raw -Encoding utf8 $candidate | ConvertFrom-Json
+   if ($report.build.git_head -ne (git rev-parse HEAD)) { throw '計測対象が現在の HEAD と異なります。ブランチと実行IDを確認してください' }
+   Copy-Item $candidate benchmarks/windows-x64.json
+   git diff -- benchmarks/windows-x64.json
+   ```
+
+3. 差分の `environment` と `parameters` で比較条件を、`summary` で結果を確認する。次の基準として採用するなら、他の変更を混ぜずにコミットし、同じ PR に反映する。
+
+   ```powershell
+   git add benchmarks/windows-x64.json
+   git commit -m "CI のベンチマーク基準値を更新"
+   gh stack submit
+   ```
+
+4. JSON だけのコミットでも CI は再実行されるが、**その結果で再度 JSON を更新する必要はない**。マージ前に計測対象のコードをさらに変更した場合は、その変更後の成功した実行で手順 2 からやり直す。PR をマージすると、コードと基準値が一緒に `main` に入る。
+
+**Benchmarks** は `main` への push・手動実行でも候補を artifact に保存するが、自動コミットはしない。長期履歴は artifact ではなく Git に残る。
+
 ## キー入力から VT 出力までのベンチマーク
 
 Windows x64 のリポジトリルートで実行する。Python 3 の追加パッケージは不要。
