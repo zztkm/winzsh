@@ -74,6 +74,90 @@ fn quotes_and_native_windows_arguments() {
 }
 
 #[test]
+fn windows_path_spellings_reach_the_same_file_and_directory() {
+    let f = Fixture::new();
+    for ((directory, filename), marker) in [
+        (("plain", "data.txt"), b'a'),
+        (("two words", "more data.txt"), b'b'),
+        (("日本語", "資料.txt"), b'c'),
+        (("it's here", "author's.txt"), b'd'),
+    ] {
+        let dir = f.root().join(directory);
+        let relative_file = Path::new(directory).join(filename);
+        fs::create_dir(&dir).unwrap();
+        let bytes = [marker, 0, b'\r', b'\n', 0xff];
+        fs::write(dir.join(filename), bytes).unwrap();
+
+        let dot = Path::new(r".\");
+        for (form, file_arg, dir_arg) in [
+            ("relative", relative_file.clone(), PathBuf::from(directory)),
+            (
+                "dot-relative",
+                dot.join(&relative_file),
+                dot.join(directory),
+            ),
+            ("absolute", f.root().join(&relative_file), dir.clone()),
+        ] {
+            // Double quotes preserve a literal apostrophe as well as spaces.
+            let read = f.run(&format!(r#"cat "{}""#, file_arg.display()));
+            assert!(read.status.success(), "{form} {file_arg:?}: {read:?}");
+            assert!(read.stderr.is_empty(), "{form} {file_arg:?}: {read:?}");
+            assert_eq!(read.stdout, bytes, "{form} {file_arg:?}");
+
+            let cd = f.run(&format!(r#"cd "{}" && pwd"#, dir_arg.display()));
+            assert!(cd.status.success(), "{form} {dir_arg:?}: {cd:?}");
+            assert!(cd.stderr.is_empty(), "{form} {dir_arg:?}: {cd:?}");
+            let actual = text(&cd.stdout).strip_suffix('\n').unwrap();
+            assert_eq!(Path::new(actual), dir, "{form} {dir_arg:?}");
+        }
+    }
+}
+
+#[test]
+fn windows_path_drive_relative_and_absolute_can_read_different_files() {
+    use std::path::{Component, Prefix};
+
+    let f = Fixture::new();
+    let cwd = f.root().join("cwd");
+    let absolute = f.root().join("target.txt");
+    let mut components = absolute.components();
+    let Some(Component::Prefix(prefix)) = components.next() else {
+        panic!("expected an absolute temporary path: {absolute:?}");
+    };
+    let drive = match prefix.kind() {
+        Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => char::from(drive),
+        Prefix::UNC(..) | Prefix::VerbatimUNC(..) => return, // No local drive on this fixture.
+        kind => panic!("unexpected temporary path prefix: {kind:?}"),
+    };
+    assert_eq!(components.next(), Some(Component::RootDir));
+    let suffix = components.as_path();
+    let relative = cwd.join(suffix);
+
+    // Both targets live in the fixture. Each is readable and has distinct
+    // content, so treating the two spellings as equivalent fails either way.
+    fs::create_dir_all(relative.parent().unwrap()).unwrap();
+    fs::write(&absolute, b"drive-root-relative target").unwrap();
+    fs::write(&relative, b"working-directory-relative target").unwrap();
+
+    for (arg, expected) in [
+        (
+            format!("{drive}:{}", suffix.display()),
+            b"working-directory-relative target".as_slice(),
+        ),
+        (
+            format!(r"{drive}:\{}", suffix.display()),
+            b"drive-root-relative target".as_slice(),
+        ),
+    ] {
+        // Change the shell's logical cwd, not the parent process's cwd.
+        let out = f.run(&format!(r#"cd cwd && cat "{arg}""#));
+        assert!(out.status.success(), "{arg:?}: {out:?}");
+        assert!(out.stderr.is_empty(), "{arg:?}: {out:?}");
+        assert_eq!(out.stdout, expected, "{arg:?}");
+    }
+}
+
+#[test]
 fn only_explicit_paths_or_path_entries_and_no_powershell_scripts() {
     let f = Fixture::new();
     fs::write(f.root().join("bin/fake.ps1"), "Write-Output should-not-run").unwrap();
