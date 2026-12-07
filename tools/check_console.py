@@ -103,6 +103,13 @@ def check(root, exe, probe_source):
             (root / "apple-two").touch()
             expect("path-prefix", b"apple-\n", "echo ap\t\t > path-prefix\r")
             expect("path-picked", b"apple-two\n", "echo ap\t\tt\t > path-picked\r")
+            (root / "Project data").write_bytes(b"contents\n")
+            (root / "Project-notes").touch()
+            expect("quoted-path", b"contents\n", 'cat "Pro\t data\t > quoted-path\r')
+            (root / "report-local").touch()
+            (root / "report-logs").touch()
+            send('echo "report-local"\r')
+            expect("quoted-history", b"report-lo\n", 'echo "rep\t\t" > quoted-history\r')
             # A single directory completion still allows the next Tab to descend.
             (root / "nested").mkdir()
             (root / "nested" / "leaf").touch()

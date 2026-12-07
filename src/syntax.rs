@@ -217,9 +217,9 @@ fn decode_word(raw: &str) -> SyntaxResult<(Word, Option<char>)> {
     Ok((Word(parts), quote))
 }
 
-/// Decode the slice of a word up to the caret, accepting an unfinished quote.
-pub(crate) fn decode_word_prefix(raw: &str) -> SyntaxResult<Word> {
-    decode_word(raw).map(|(word, _)| word)
+/// Decode the slice up to the caret and report the quote (if any) still open there.
+pub(crate) fn decode_word_prefix(raw: &str) -> SyntaxResult<(Word, Option<char>)> {
+    decode_word(raw)
 }
 
 fn lex(line: &str) -> SyntaxResult<Vec<Token>> {

@@ -21,6 +21,7 @@ struct Target {
     span: Range<usize>,
     role: WordRole,
     prefix: String,
+    quote: Option<char>,
 }
 
 fn target(line: &str, cursor: usize, shell: &Shell) -> Option<Target> {
@@ -60,18 +61,46 @@ fn target(line: &str, cursor: usize, shell: &Shell) -> Option<Target> {
     } else {
         raw
     };
-    let prefix = shell.expand(&decode_word_prefix(raw).ok()?);
-    Some(Target { span, role, prefix })
+    let (word, quote) = decode_word_prefix(raw).ok()?;
+    Some(Target {
+        span,
+        role,
+        prefix: shell.expand(&word),
+        quote,
+    })
 }
 
 fn needs_quote(ch: char) -> bool {
     word_boundary(ch) || matches!(ch, '$' | '#' | '\'' | '"')
 }
 
+fn push_quoted_literal(out: &mut String, word: &str, quote: char) {
+    // Switch quotes for a literal that the current quote would interpret.
+    // Adjacent quoted pieces still form one word.
+    for ch in word.chars() {
+        match (quote, ch) {
+            ('\'', '\'') => out.push_str("'\"'\"'"),
+            ('"', '$' | '"') => {
+                out.push_str("\"'");
+                out.push(ch);
+                out.push_str("'\"");
+            }
+            _ => out.push(ch),
+        }
+    }
+}
+
+fn quote_literal(word: &str, quote: char) -> String {
+    let mut out = String::with_capacity(word.len() + 2);
+    out.push(quote);
+    push_quoted_literal(&mut out, word, quote);
+    out.push(quote);
+    out
+}
+
 fn quote_word(word: &str) -> String {
-    // Adjacent quoted pieces form one word; a double-quoted apostrophe is literal.
     if word.starts_with('~') || word.chars().any(needs_quote) {
-        format!("'{}'", word.replace('\'', "'\"'\"'"))
+        quote_literal(word, '\'')
     } else {
         word.into()
     }
@@ -123,16 +152,70 @@ fn common_prefix<'a>(left: &'a str, right: &str) -> &'a str {
     &left[..len]
 }
 
-fn replace_word(line: &str, target: &Target, name: &str, append_space: bool) -> (String, usize) {
+// Map a byte length in the uppercase key back to whole characters in the name.
+fn folded_prefix(name: &str, mut len: usize) -> &str {
+    let end = name
+        .find(|ch: char| {
+            let n = ch.to_uppercase().map(char::len_utf8).sum();
+            let Some(rest) = len.checked_sub(n) else {
+                return true;
+            };
+            len = rest;
+            false
+        })
+        .unwrap_or(name.len());
+    &name[..end]
+}
+
+fn extend_spelling(raw: &str, target: &Target, name: &str, shell: &Shell) -> Option<String> {
+    let rest = if let Some(rest) = name.strip_prefix(&target.prefix) {
+        rest
+    } else {
+        let typed = target.prefix.to_uppercase();
+        let prefix = folded_prefix(name, typed.len());
+        if prefix.to_uppercase() != typed {
+            return None;
+        }
+        &name[prefix.len()..]
+    };
+    let mut spelling = raw.to_owned();
+    if let Some(quote) = target.quote {
+        push_quoted_literal(&mut spelling, rest, quote);
+        spelling.push(quote);
+    } else if raw.is_empty() && rest.starts_with('~') {
+        spelling.push_str(&quote_word(rest));
+    } else {
+        let (plain, special) = rest.split_at(rest.find(needs_quote).unwrap_or(rest.len()));
+        spelling.push_str(plain);
+        if !special.is_empty() {
+            spelling.push_str(&quote_word(special));
+        }
+    }
+    // Appending directly after a variable can change the meaning of text
+    // already typed (e.g. $NAME + abc would expand $NAMEabc instead).
+    let (word, open_quote) = decode_word_prefix(&spelling).ok()?;
+    if open_quote.is_some() {
+        return None;
+    }
+    let value = shell.expand(&word);
+    (value == name || value.to_uppercase() == name.to_uppercase()).then_some(spelling)
+}
+
+fn replace_word(
+    line: &str,
+    target: &Target,
+    spelling: &str,
+    append_space: bool,
+) -> (String, usize) {
     let suffix = &line[target.span.end..];
     let next_operator = leading_operator(suffix).map(|(op, _)| op);
-    let mut new = format!("{}{}", &line[..target.span.start], quote_word(name));
+    let mut new = format!("{}{spelling}", &line[..target.span.start]);
     if append_space && (suffix.is_empty() || next_operator.is_some()) {
         new.push(' ');
     }
     let cursor = new.len();
     if !append_space
-        && name == "2"
+        && spelling == "2"
         && matches!(
             next_operator,
             Some(Operator::Redirect(Redirect::Output { .. }))
@@ -171,20 +254,21 @@ impl Completion {
                 }
                 if let Some(target) = &target {
                     for (name, is_dir) in words.values() {
-                        let (word, _) = replace_word(line, target, name, !is_dir);
-                        distinct |= word != *first;
-                        let rendered = common_prefix(common, &word);
-                        // A later special character may quote the entire word,
-                        // but shouldn't hide a shared unquoted stem.
-                        let mut end = rendered.len();
-                        if !name.starts_with('~')
-                            && let Some(tail) = common.get(target.span.start..)
+                        let (word, _) = replace_word(line, target, &quote_word(name), !is_dir);
+                        let mut identical = word == *first;
+                        let mut end = common_prefix(common, &word).len();
+                        // A literal spelling that keeps the typed prefix (including
+                        // its quotes) may agree with more of the history text.
+                        if !identical
+                            && (end < common.len() || !distinct)
+                            && let Some(spelling) =
+                                extend_spelling(&line[target.span.clone()], target, name, shell)
                         {
-                            let plain = common_prefix(tail, name);
-                            end = end.max(
-                                target.span.start + plain.find(needs_quote).unwrap_or(plain.len()),
-                            );
+                            let (word, _) = replace_word(line, target, &spelling, !is_dir);
+                            identical = word == *first;
+                            end = end.max(common_prefix(common, &word).len());
                         }
+                        distinct |= !identical;
                         common = &common[..end];
                         if common.len() <= line.len() {
                             break;
@@ -204,27 +288,14 @@ impl Completion {
         let (first_key, (name, is_dir)) = words.first_key_value()?;
         if words.len() == 1 {
             return Some(Self {
-                replacement: Some(replace_word(line, &target, name, !is_dir)),
+                replacement: Some(replace_word(line, &target, &quote_word(name), !is_dir)),
                 wait_for_edit: false,
             });
         }
 
         // The first and last sorted keys bound the prefix shared by all words.
-        // Map it back to the original spelling without splitting a character
-        // whose uppercase mapping spans more than one code point.
         let last_key = words.last_key_value().unwrap().0;
-        let mut remaining = common_prefix(first_key, last_key).len();
-        let end = name
-            .find(|ch: char| {
-                let n = ch.to_uppercase().map(char::len_utf8).sum();
-                let Some(rest) = remaining.checked_sub(n) else {
-                    return true;
-                };
-                remaining = rest;
-                false
-            })
-            .unwrap_or(name.len());
-        let common = &name[..end];
+        let common = folded_prefix(name, common_prefix(first_key, last_key).len());
         let comparable = if target.role == WordRole::CommandName && !explicit_path(&target.prefix) {
             common.strip_prefix(".\\").unwrap_or(common)
         } else {
@@ -234,8 +305,14 @@ impl Completion {
         let typed = target.prefix.to_uppercase();
         let replacement =
             (comparable.len() > typed.len() && comparable.starts_with(&typed)).then(|| {
-                let (new, mut cursor) = replace_word(line, &target, common, false);
-                if new[..cursor].ends_with('\'') {
+                let spelling = if let Some(quote) = target.quote {
+                    extend_spelling(&line[target.span.start..cursor], &target, common, shell)
+                        .unwrap_or_else(|| quote_literal(common, quote))
+                } else {
+                    quote_word(common)
+                };
+                let (new, mut cursor) = replace_word(line, &target, &spelling, false);
+                if spelling.ends_with(['\'', '"']) {
                     cursor -= 1; // Keep typing inside a quoted partial path.
                 }
                 (new, cursor)
@@ -362,7 +439,7 @@ mod tests {
         let target = target(line, line.len(), shell).unwrap();
         Completion::word_candidates(&target, shell)
             .into_values()
-            .map(|(name, is_dir)| replace_word(line, &target, &name, !is_dir).0)
+            .map(|(name, is_dir)| replace_word(line, &target, &quote_word(&name), !is_dir).0)
             .collect()
     }
 
@@ -485,14 +562,74 @@ mod tests {
         let input = r#"echo "日本old" | pwd"#;
         let (mut line, mut cursor, wait) = apply(input, "echo \"日本".len(), &shell, &[]);
         assert!(wait);
-        assert_eq!(line, "echo '日本 語-' | pwd");
-        assert_eq!(&line[cursor..], "' | pwd");
+        assert_eq!(line, r#"echo "日本 語-" | pwd"#);
+        assert_eq!(&line[cursor..], r#"" | pwd"#);
         line.insert(cursor, 'a');
         cursor += 1;
         let (line, cursor, wait) = apply(&line, cursor, &shell, &[]);
         assert!(!wait);
         assert_eq!(line, r"echo '日本 語-a\' | pwd");
         assert_eq!(&line[cursor..], " | pwd");
+    }
+
+    #[test]
+    fn keeps_the_caret_inside_quotes_even_if_the_common_prefix_needs_no_quoting() {
+        let dir = Temp::new();
+        for name in ["Project data", "Project-notes"] {
+            fs::write(dir.0.join(name), "").unwrap();
+        }
+        let mut shell = Shell::new().unwrap();
+        shell.cwd.clone_from(&dir.0);
+        for quote in ['\'', '"'] {
+            let input = format!("cat {quote}Pro");
+            let (mut line, cursor, wait) = apply(&input, input.len(), &shell, &[]);
+            assert!(wait);
+            assert_eq!(line, format!("cat {quote}Project{quote}"));
+            assert_eq!(cursor, "cat 'Project".len());
+            line.insert_str(cursor, " da");
+            assert_eq!(
+                apply(&line, cursor + " da".len(), &shell, &[]).0,
+                "cat 'Project data' "
+            );
+        }
+    }
+
+    #[test]
+    fn preserves_the_typed_spelling_when_comparing_paths_and_history() {
+        let dir = Temp::new();
+        for name in ["report-local", "report-logs"] {
+            fs::write(dir.0.join(name), "").unwrap();
+        }
+        let mut shell = Shell::new().unwrap();
+        shell.cwd.clone_from(&dir.0);
+        for (raw, history_word) in [
+            (r#""re"#, r#""report-local""#),
+            ("'re", "'report-local'"),
+            (r#"re""#, r#"re"port-local""#),
+            (r#""RE"#, r#""REport-local""#),
+        ] {
+            let input = format!("echo {raw}");
+            let history = [format!("echo {history_word}")];
+            let expected = format!("{input}port-lo");
+            assert_eq!(
+                apply(&input, input.len(), &shell, &history),
+                (expected.clone(), expected.len(), true)
+            );
+        }
+    }
+
+    #[test]
+    fn does_not_append_characters_to_an_expanded_variable_name() {
+        let mut shell = Shell::new().unwrap();
+        shell.env.insert("STEM".into(), "report".into());
+        shell.env.remove("STEMING");
+        let input = r#"echo "$STEM"#;
+        let target = target(input, input.len(), &shell).unwrap();
+        assert_eq!(target.prefix, "report");
+        assert_eq!(
+            extend_spelling(r#""$STEM"#, &target, "reportING", &shell),
+            None
+        );
     }
 
     #[test]
@@ -587,13 +724,14 @@ mod tests {
             )
         ) {
             let value: String = chars.into_iter().collect();
-            let quoted = quote_word(&value);
-            let words = alias_words(&quoted).unwrap();
-            proptest::prop_assert_eq!(words.len(), 1);
-            proptest::prop_assert_eq!(
-                words[0].expand(r"C:\Unexpected home", |_| panic!("literal must not expand")),
-                value
-            );
+            for quoted in [quote_word(&value), quote_literal(&value, '\''), quote_literal(&value, '"')] {
+                let words = alias_words(&quoted).unwrap();
+                proptest::prop_assert_eq!(words.len(), 1);
+                proptest::prop_assert_eq!(
+                    words[0].expand(r"C:\Unexpected home", |_| panic!("literal must not expand")),
+                    value.as_str()
+                );
+            }
         }
     }
 
