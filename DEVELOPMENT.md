@@ -93,7 +93,36 @@ git diff -- benchmarks/windows-x64.json
 
 プロセス系は 3 回、対話系は 5 回予熱する。JSON の `summary` に回数・中央値・p95（nearest rank）、`samples_ms` に予熱を除く全試行の経過ミリ秒を実行順で残す。専用ファイルの準備と出力照合は計時外。差は合否条件にしない。比較時はまず `parameters`・ビルド・実行環境を確認し、ローカルと CI、ランナーイメージの違う結果などの差を製品の変化と取り違えないこと。
 
-GitHub Actions の **Benchmarks** は PR・main への push・手動実行で同じ計測を行う。ログに git diff を出し、候補の JSON を artifact `benchmark-windows-x64` に保存する。自動コミットはしない。CI の値を採用するときは artifact 内の `windows-x64.json` で追跡中の同名ファイルを置き換え、diff をレビューしてコミットする。長期履歴は artifact ではなく Git に残る。
+### PR で CI の計測結果を次の基準にする手順
+
+比較の基準は直前の CI 実行ではなく、最後に Git にコミットした `benchmarks/windows-x64.json`。**性能に関わる変更を採用すると決めたら、同じ PR の最後に、そのコードの計測結果をコミットする。** 差を確認するだけのときや、性能に関係のない変更では更新しない。
+
+1. コードの変更を `gh stack submit` で PR に反映する。PR の **Checks → Windows x64 golden benchmark** を開き、成功した実行の **Show changes against the committed measurement** で差分を確認する。採用する実行の URL `…/actions/runs/<実行ID>/job/…` から、`runs/` の直後の数字を控える。
+2. その PR のブランチで、リポジトリのルートから次を実行する（PowerShell）。ローカルで測り直すのではなく、CI が生成した JSON を使う。
+
+   ```powershell
+   $runId = Read-Host 'Benchmarks の実行ID'
+   $dir = "target/bench-result-$runId"
+   gh run download $runId -n benchmark-windows-x64 -D $dir
+   if ($LASTEXITCODE -ne 0) { throw 'artifact を取得できませんでした' }
+   $candidate = "$dir/windows-x64.json"
+   $report = Get-Content -Raw -Encoding utf8 $candidate | ConvertFrom-Json
+   if ($report.build.git_head -ne (git rev-parse HEAD)) { throw '計測対象が現在の HEAD と異なります。ブランチと実行IDを確認してください' }
+   Copy-Item $candidate benchmarks/windows-x64.json
+   git diff -- benchmarks/windows-x64.json
+   ```
+
+3. 差分の `environment` と `parameters` で比較条件を、`summary` で結果を確認する。次の基準として採用するなら、他の変更を混ぜずにコミットし、同じ PR に反映する。
+
+   ```powershell
+   git add benchmarks/windows-x64.json
+   git commit -m "CI のベンチマーク基準値を更新"
+   gh stack submit
+   ```
+
+4. JSON だけのコミットでも CI は再実行されるが、**その結果で再度 JSON を更新する必要はない**。マージ前に計測対象のコードをさらに変更した場合は、その変更後の成功した実行で手順 2 からやり直す。PR をマージすると、コードと基準値が一緒に `main` に入る。
+
+**Benchmarks** は `main` への push・手動実行でも候補を artifact に保存するが、自動コミットはしない。長期履歴は artifact ではなく Git に残る。
 
 ## キー入力から VT 出力までのベンチマーク
 
