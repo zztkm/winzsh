@@ -14,22 +14,23 @@ struct Target {
     prefix: String,
 }
 
+const OPERATOR_STARTS: [char; 5] = [';', '|', '&', '<', '>'];
+
 fn target(line: &str, cursor: usize, shell: &Shell) -> Option<Target> {
-    let left = &line[..cursor];
+    let (left, right) = line.split_at(cursor);
     let mut start = cursor;
     let mut word = false;
     let mut quote = None;
     let mut command = true;
     let mut redirect = false;
-    let mut chars = left.char_indices().peekable();
-    while let Some((i, ch)) = chars.next() {
+    for (i, ch) in left.char_indices() {
         if let Some(q) = quote {
             if ch == q {
                 quote = None;
             }
             continue;
         }
-        if ch.is_whitespace() || matches!(ch, ';' | '|' | '&' | '<' | '>') {
+        if ch.is_whitespace() || OPERATOR_STARTS.contains(&ch) {
             if word {
                 if redirect {
                     redirect = false;
@@ -52,9 +53,9 @@ fn target(line: &str, cursor: usize, shell: &Shell) -> Option<Target> {
             if ch == '#' {
                 return None;
             }
-            // As in the parser, 2 is part of 2>/2>> only at a token boundary.
-            // Let the next iteration handle > as a redirection operator.
-            if ch == '2' && chars.peek().is_some_and(|&(_, next)| next == '>') {
+            // At a token boundary, 2 belongs to 2>/2>> even when the
+            // cursor is between the 2 and >.
+            if ch == '2' && line[i + 1..].starts_with('>') {
                 continue;
             }
             start = i;
@@ -65,6 +66,9 @@ fn target(line: &str, cursor: usize, shell: &Shell) -> Option<Target> {
         }
     }
     if !word {
+        if right.starts_with(OPERATOR_STARTS) || right.starts_with("2>") {
+            return None; // Don't insert a word at an existing operator.
+        }
         start = cursor;
     }
     let mut raw = left[start..].to_owned();
@@ -81,11 +85,11 @@ fn target(line: &str, cursor: usize, shell: &Shell) -> Option<Target> {
         shell.expand(words.first()?)
     };
     let mut end = line.len();
-    for (i, ch) in line[cursor..].char_indices() {
+    for (i, ch) in right.char_indices() {
         match (quote, ch) {
             (Some(q), ch) if ch == q => quote = None,
             (None, '\'' | '"') => quote = Some(ch),
-            (None, ch) if ch.is_whitespace() || matches!(ch, ';' | '|' | '&' | '<' | '>') => {
+            (None, ch) if ch.is_whitespace() || OPERATOR_STARTS.contains(&ch) => {
                 end = cursor + i;
                 break;
             }
@@ -162,10 +166,15 @@ fn common_prefix<'a>(left: &'a str, right: &str) -> &'a str {
 fn replace_word(line: &str, target: &Target, name: &str, append_space: bool) -> (String, usize) {
     let suffix = &line[target.end..];
     let mut new = format!("{}{}", &line[..target.start], quote_word(name));
-    if append_space && (suffix.is_empty() || suffix.starts_with(['|', '&', ';', '<', '>'])) {
+    if append_space && (suffix.is_empty() || suffix.starts_with(OPERATOR_STARTS)) {
         new.push(' ');
     }
     let cursor = new.len();
+    if !append_space && name == "2" && suffix.starts_with('>') {
+        // Keep 2 an argument rather than changing > or >> to a stderr
+        // redirection. Leave the caret before the separator to keep typing.
+        new.push(' ');
+    }
     new.push_str(suffix);
     (new, cursor)
 }
@@ -426,6 +435,46 @@ mod tests {
                 !target(&format!("{prefix}ech"), prefix.len() + 3, &shell)
                     .unwrap()
                     .command
+            );
+        }
+    }
+
+    #[test]
+    fn does_not_complete_at_redirection_operators() {
+        let dir = Temp::new();
+        for name in ["21.txt", "22.txt", "out.log"] {
+            fs::write(dir.0.join(name), "").unwrap();
+        }
+        let mut shell = Shell::new().unwrap();
+        shell.cwd.clone_from(&dir.0);
+        for op in [">", ">>", "2>", "2>>", "<"] {
+            let line = format!("echo {op} out");
+            for cursor in "echo ".len().."echo ".len() + op.len() {
+                assert!(
+                    Completion::new(&line, cursor, &shell, &[]).is_none(),
+                    "{line:?} at {cursor}"
+                );
+            }
+            assert_eq!(
+                apply(&line, line.len(), &shell, &[]).0,
+                format!("{line}.log ")
+            );
+        }
+    }
+
+    #[test]
+    fn shared_prefix_two_stays_separate_from_stdout_redirection() {
+        let dir = Temp::new();
+        for name in ["21.txt", "22.txt"] {
+            fs::write(dir.0.join(name), "").unwrap();
+        }
+        let mut shell = Shell::new().unwrap();
+        shell.cwd.clone_from(&dir.0);
+        for op in [">", ">>"] {
+            let line = format!("echo ''{op}out");
+            assert_eq!(
+                apply(&line, "echo ''".len(), &shell, &[]),
+                (format!("echo 2 {op}out"), "echo 2".len(), true)
             );
         }
     }

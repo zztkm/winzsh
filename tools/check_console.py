@@ -108,6 +108,14 @@ def check(root, exe, probe_source):
             (root / "nested" / "leaf").touch()
             expect("path", b"nested\\leaf\n", "echo nest\t\t> path\r")
             expect("stderr-tab", b"literal\n", "2>NUL ech\tliteral > stderr-tab\r")
+            # An empty argument before > must not complete to 2 and redirect stderr.
+            redirect_dir = root / "redirect-tab"
+            redirect_dir.mkdir()
+            for name in ("21.txt", "22.txt"):
+                (redirect_dir / name).touch()
+            send("cd redirect-tab\r")
+            expect("redirect-tab/out", b"\n", "echo > out" + "\x1b[D" * len("> out") + "\t\r")
+            send("cd ..\r")
             (root / "pipe-data").write_bytes(b"first\r\nremaining\x00\n")
             (root / "pipe-source.wz").write_text(
                 "head -n 1 > pipe-first\nprobe copy > pipe-rest\n", encoding="utf-8")
