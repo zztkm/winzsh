@@ -155,30 +155,26 @@ impl<'a> InputView<'a> {
         self.painted.resize_with(rows as usize, String::new);
         for (offset, painted) in self.painted.iter_mut().enumerate() {
             let y = top + offset as i16;
-            screen.erase_row(&info, y)?;
-            screen.position(Coord {
-                x: info.window.left,
-                y,
-            })?;
             painted.clear();
             let Some(row) = input_rows.get(offset) else {
-                painted.push_str(completions[offset - input_count]);
-                screen.write(painted)?;
+                let text = completions[offset - input_count];
+                painted.push_str(text);
+                screen.paint_row(&info, y, None, text)?;
                 continue;
             };
-            if row.start < prompt_len {
+            let prefix = (row.start < prompt_len).then(|| {
                 let range = row.start..row.end.min(prompt_len);
                 let text = prompt_glyphs.row_text(&prompt.text, &range, width);
-                screen.write_prompt(prompt, range.start, text)?;
                 painted.push_str(text);
-            }
+                (prompt, range.start, text)
+            });
             let input = row.start.saturating_sub(prompt_len)..row.end.saturating_sub(prompt_len);
             if offset == self.caret_row {
                 self.caret_byte = painted.len() + (cursor - input.start);
             }
             let text = glyphs.row_text(line, &input, width);
             painted.push_str(text);
-            screen.write(text)?;
+            screen.paint_row(&info, y, prefix, text)?;
         }
         screen.position(Coord {
             x: info.window.left + layout.caret.1 as i16,
