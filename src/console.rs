@@ -246,20 +246,61 @@ impl Screen {
         unsafe { ok(SetConsoleCursorPosition(self.0, pos)) }
     }
 
-    fn erase_row(&self, info: &ScreenInfo, y: i16) -> io::Result<()> {
-        self.erase_row_tail(info, y, 0)
-    }
-
-    fn erase_row_tail(&self, info: &ScreenInfo, y: i16, cells: usize) -> io::Result<()> {
-        let width = usize::from(info.window.right.abs_diff(info.window.left)) + 1;
-        if cells >= width {
+    fn paint_row(
+        &self,
+        info: &ScreenInfo,
+        y: i16,
+        prompt: Option<(&Prompt, usize, &str)>,
+        text: &str,
+    ) -> io::Result<()> {
+        let write = || {
+            self.position(Coord {
+                x: info.window.left,
+                y,
+            })?;
+            if let Some((prompt, start, visible)) = prompt {
+                self.write_prompt(prompt, start, visible)?;
+            }
+            self.write(text)
+        };
+        // ConPTY can present a clear and a write as separate frames. Keep the
+        // old row visible until it is overwritten, then clear only its tail.
+        write()?;
+        let prefix = prompt.map_or("", |(_, _, visible)| visible);
+        if prefix.is_ascii() && text.is_ascii() {
+            // ASCII has a known width, even if the cursor sticks to the last column.
+            let cells = prefix.len() + text.len();
+            if cells <= usize::from(info.window.right.abs_diff(info.window.left)) {
+                self.erase_row_tail(info, y, info.window.left + cells as i16)?;
+            }
             return Ok(());
         }
-        let count = (width - cells) as u32;
-        let origin = Coord {
-            x: info.window.left + cells as i16,
-            y,
-        };
+
+        // Grapheme widths used for wrapping aren't necessarily additive when
+        // the console joins prompt and input or splits text at an SGR change.
+        let end = self.info()?.cursor;
+        if end.y == y && end.x >= info.window.left {
+            self.erase_row_tail(info, y, end.x)?;
+            if end.x == info.window.right && end.x == info.size.x - 1 {
+                // With wrapping disabled, the cursor may either be at the
+                // first unused cell or stuck on a cell just written. Clear
+                // that one cell and replay the row so both cases are correct.
+                write()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn erase_row(&self, info: &ScreenInfo, y: i16) -> io::Result<()> {
+        self.erase_row_tail(info, y, info.window.left)
+    }
+
+    fn erase_row_tail(&self, info: &ScreenInfo, y: i16, start: i16) -> io::Result<()> {
+        if start > info.window.right {
+            return Ok(());
+        }
+        let count = u32::from(info.window.right.abs_diff(start)) + 1;
+        let origin = Coord { x: start, y };
         let mut written = 0;
         unsafe {
             ok(FillConsoleOutputCharacterW(

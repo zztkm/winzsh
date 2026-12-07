@@ -4,8 +4,11 @@ import os
 from pathlib import Path
 from statistics import median
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from time import monotonic, perf_counter_ns, sleep
+
+from check_console_tail import WIDTH as TAIL_COLUMNS
 
 
 def wait_for_output(session, transcript_file, marker):
@@ -107,6 +110,26 @@ def check_completion_list(root, exe, host):
     src_listing = transcript.split(b"src\\", 1)[1]
     if b"src-hello\\" not in src_listing or b"cd src-hello\\" in src_listing:
         raise RuntimeError("the path list did not distinguish directories from command history")
+
+
+def check_repaint_tail(root, exe, host):
+    driver = Path(__file__).with_name("check_console_tail.py")
+    for case in ("joined", "last-column"):
+        folder = root / case
+        folder.mkdir()
+        log = folder / "console.vt"
+        with log.open("wb") as out:
+            with subprocess.Popen([host, "--headless", "--width", str(TAIL_COLUMNS), "--height", "8",
+                                   sys.executable, driver, exe, folder, case], stdin=subprocess.PIPE,
+                                  stdout=out, stderr=out) as session:
+                try:
+                    session.wait(timeout=20)
+                finally:
+                    if session.poll() is None:
+                        session.kill()
+                        session.wait(timeout=8)
+        if not (folder / "passed").exists():
+            raise RuntimeError(f"{case} repaint check failed: {log.read_bytes()[-2000:]!r}")
 
 
 def check(root, exe, probe_source):
@@ -231,5 +254,6 @@ if __name__ == "__main__":
     with TemporaryDirectory(prefix="check-console-", dir=repo / "target") as d:
         check_prompt_history(Path(d), exe, args.console_host)
         check_completion_list(Path(d) / "completion-list", exe, args.console_host)
+        check_repaint_tail(Path(d), exe, args.console_host)
         check(Path(d), exe, repo / "tests/fixtures/probe.rs")
     print("private console checks passed")

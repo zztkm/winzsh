@@ -155,34 +155,26 @@ impl<'a> InputView<'a> {
         self.painted.resize_with(rows as usize, String::new);
         for (offset, painted) in self.painted.iter_mut().enumerate() {
             let y = top + offset as i16;
-            screen.position(Coord {
-                x: info.window.left,
-                y,
-            })?;
             painted.clear();
-            let mut prompt_cells = 0;
-            let (text, cells) = if let Some(row) = input_rows.get(offset) {
-                if row.start < prompt_len {
-                    let range = row.start..row.end.min(prompt_len);
-                    let (text, cells) = prompt_glyphs.row_text(&prompt.text, &range, width);
-                    screen.write_prompt(prompt, range.start, text)?;
-                    painted.push_str(text);
-                    prompt_cells = cells;
-                }
-                let input =
-                    row.start.saturating_sub(prompt_len)..row.end.saturating_sub(prompt_len);
-                if offset == self.caret_row {
-                    self.caret_byte = painted.len() + (cursor - input.start);
-                }
-                glyphs.row_text(line, &input, width)
-            } else {
-                completions[offset - input_count]
+            let Some(row) = input_rows.get(offset) else {
+                let text = completions[offset - input_count];
+                painted.push_str(text);
+                screen.paint_row(&info, y, None, text)?;
+                continue;
             };
+            let prefix = (row.start < prompt_len).then(|| {
+                let range = row.start..row.end.min(prompt_len);
+                let text = prompt_glyphs.row_text(&prompt.text, &range, width);
+                painted.push_str(text);
+                (prompt, range.start, text)
+            });
+            let input = row.start.saturating_sub(prompt_len)..row.end.saturating_sub(prompt_len);
+            if offset == self.caret_row {
+                self.caret_byte = painted.len() + (cursor - input.start);
+            }
+            let text = glyphs.row_text(line, &input, width);
             painted.push_str(text);
-            // ConPTY can present a clear and a write as separate frames.
-            // Overwrite in place, then clear only cells beyond the new text.
-            screen.write(text)?;
-            screen.erase_row_tail(&info, y, prompt_cells + cells)?;
+            screen.paint_row(&info, y, prefix, text)?;
         }
         screen.position(Coord {
             x: info.window.left + layout.caret.1 as i16,
@@ -223,7 +215,7 @@ fn completion_rows(
     width: usize,
     available: usize,
     mut glyphs: impl FnMut(&str) -> io::Result<Glyphs>,
-) -> io::Result<Vec<(&str, usize)>> {
+) -> io::Result<Vec<&str>> {
     let mut rows = Vec::new();
     if available == 0 {
         return Ok(rows);
@@ -237,8 +229,7 @@ fn completion_rows(
                 continue;
             }
             if rows.len() == available {
-                let cells = width.min(3);
-                *rows.last_mut().unwrap() = (&"..."[..cells], cells);
+                *rows.last_mut().unwrap() = &"..."[..width.min(3)];
                 return Ok(rows);
             }
             rows.push(glyphs.row_text(name, &row, width));
@@ -262,9 +253,9 @@ mod tests {
             .unwrap()
         };
         assert!(rows(0).is_empty());
-        assert_eq!(rows(1), [("...", 3)]);
-        assert_eq!(rows(3), [("abcd", 4), ("efgh", 4), ("...", 3)]);
-        assert_eq!(rows(4), [("abcd", 4), ("efgh", 4), ("ij", 2), ("k", 1)]);
+        assert_eq!(rows(1), ["..."]);
+        assert_eq!(rows(3), ["abcd", "efgh", "..."]);
+        assert_eq!(rows(4), ["abcd", "efgh", "ij", "k"]);
     }
 
     #[test]
