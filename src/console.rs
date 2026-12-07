@@ -438,9 +438,7 @@ impl Editor {
                     for _ in 0..key.repeats {
                         match next_tab {
                             NextTab::Complete => {
-                                let Some(completion) =
-                                    Completion::new(&line, cursor, shell, &self.history)
-                                else {
+                                let Some(completion) = Completion::new(&line, cursor, shell) else {
                                     break;
                                 };
                                 next_tab = completion.apply(&mut line, &mut cursor);
@@ -449,7 +447,7 @@ impl Editor {
                                 next_tab = NextTab::Listed(candidates.into_names());
                                 break;
                             }
-                            NextTab::Listed(_) | NextTab::Ignore => break,
+                            NextTab::Listed(_) => break,
                         }
                     }
                 }

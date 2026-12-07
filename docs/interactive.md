@@ -16,19 +16,15 @@ winzsh starts in interactive mode when both standard input and output are connec
 | ← / →, Home / End | Move the cursor within the input line. |
 | ↑ / ↓ | Recall the previous or next history entry. |
 | Ctrl+R | Search this session's history. Press again for an older match. |
-| Tab | Complete a command name or path. At the end of a line, include history matches. If several candidates match, fill in only their shared prefix; press Tab again to list the matches. |
+| Tab | Complete a command name or path. If several candidates match, fill in only their shared prefix; press Tab again to list the matches. |
 | Ctrl+C | Cancel the line you're editing. When an external command is running, Windows handles the console event; winzsh returns to the prompt when the command exits. |
 | Ctrl+D or Ctrl+Z | Exit the shell when pressed on an empty line. |
 
-For example, after running `cargo test --locked --all-targets`, type `cargo test --l` and press Tab to complete the command from history. Tab doesn't run it: you can edit it further or press Enter to run it.
-
 If `project-local` and `project-logs` both match `pro`, Tab fills in `project-lo`. Press Tab again to show the matches below the current input, without starting a new prompt or changing the input or cursor. Directory names end with a path separator. If the list is too long to fit, it ends with `...` when there is room. Further Tab presses leave it in place. The list disappears when you resume editing, submit the line, or cancel it. Type another character to narrow the matches, then press Tab again to complete.
-
-History matches come from the current session and must start with the exact text you've entered, including case, spaces, and quotes. On an empty or whitespace-only line, or when the cursor is in the middle of a line, Tab only completes commands and paths. Use Ctrl+R when you want to browse matching history entries.
 
 ## Search command history
 
-Press Ctrl+R and type a query. The search ignores case and matches characters in order, even if they aren't next to each other. For example, `ctlat` can find `cargo test --locked --all-targets`. The newest match appears first; press Ctrl+R again for an older one.
+To find a command you've already entered in this session, press Ctrl+R and type a query. The search ignores case and matches characters in order, even if they aren't next to each other. For example, `ctlat` can find `cargo test --locked --all-targets`. The newest match appears first; press Ctrl+R again for an older one.
 
 Press Enter to run the displayed command, or Tab to bring it into the input line without running it. If there is no match, Enter does nothing. Press Esc to return to the line and cursor position you had before searching, or Ctrl+C to discard the line.
 

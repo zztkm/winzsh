@@ -57,7 +57,7 @@ def check_completion_list(root, exe, host):
     # More matches than fit below the wrapped input. Include an exact directory
     # match and a directory with spaces, just as in ordinary path completion.
     names = ["voxel-box", *(f"voxel-box-{i:02}" for i in range(12)), "voxel-box-card packs"]
-    for name in names:
+    for name in [*names, "src", "src-hello"]:
         (root / name).mkdir()
     matches = [(name + "\\").encode() for name in names]
     # Two input rows and one ellipsis row leave space for five matches.
@@ -83,7 +83,12 @@ def check_completion_list(root, exe, host):
                 wait_for_output(session, transcript_file, b"...")
                 # Third Tab leaves the list in place. The next character goes
                 # inside the existing quotes, before the redirection.
-                send("\t-c\t\rexit\r")
+                send("\t-c\t\r")
+                # Recall and completion are separate: a previously executed cd
+                # must not appear alongside its matching directory name.
+                send("cd src-hello\\\rcd ..\rcd sr\t\t")
+                wait_for_output(session, transcript_file, b"src\\")
+                send("\x03exit\r")
                 session.wait(timeout=12)
             finally:
                 if session.poll() is None:
@@ -99,6 +104,9 @@ def check_completion_list(root, exe, host):
         raise RuntimeError("the prompt was repeated below the completion list")
     if (root / "picked").read_bytes() != matches[-1] + b"\n":
         raise RuntimeError("listing changed the input or the quoted caret position")
+    src_listing = transcript.split(b"src\\", 1)[1]
+    if b"src-hello\\" not in src_listing or b"cd src-hello\\" in src_listing:
+        raise RuntimeError("the path list did not distinguish directories from command history")
 
 
 def check(root, exe, probe_source):
@@ -137,12 +145,11 @@ def check(root, exe, probe_source):
             expect("arrow", b"abc\n", "echo ac\x1b[Db\x1b[C > arrow\r")
             expect("history", b"again\n", "echo again >> history\r")
             expect("history", b"again\nagain\n", "\x1b[A\r")
-            # Multiple history matches only extend to their shared prefix.
-            send("echo pick-local\recho pick-logs\r")
-            expect("history-prefix", b"pick-lo\n", "echo pick-\t\t > history-prefix\r")
-            expect("picked", b"pick-local-edited\n", "echo pick-\t\tc\t-edited > picked\r")
-            # Up/Down should restore a draft even after Tab recalled a line.
-            expect("draft", b"pick-logs\n", "echo pick-log\t\x1b[A\x1b[B > draft\r")
+            # Even a sole history match must not complete ordinary input.
+            send("echo pick-local\r")
+            expect("history-only", b"pick-\n", "echo pick-\t\t > history-only\r")
+            # Up/Down still restore a draft after recalling a history entry.
+            expect("draft", b"pick-log\n", "echo pick-log\x1b[A\x1b[B > draft\r")
             # Search backwards by non-consecutive characters, ignoring case.
             expect("search-run", b"older\n", "echo older >> search-run\r")
             expect("search-run", b"older\nnewer\n", "echo newer >> search-run\r")
@@ -163,10 +170,9 @@ def check(root, exe, probe_source):
             (root / "Project data").write_bytes(b"contents\n")
             (root / "Project-notes").touch()
             expect("quoted-path", b"contents\n", 'cat "Pro\t data\t > quoted-path\r')
-            (root / "report-local").touch()
             (root / "report-logs").touch()
-            send('echo "report-local"\r')
-            expect("quoted-history", b"report-lo\n", 'echo "rep\t\t" > quoted-history\r')
+            send('echo "report-logbook"\r')
+            expect("quoted-with-history", b"report-logs\n", 'echo "report-log\t > quoted-with-history\r')
             # A single directory completion still allows the next Tab to descend.
             (root / "nested").mkdir()
             (root / "nested" / "leaf").touch()
