@@ -247,9 +247,17 @@ impl Screen {
     }
 
     fn erase_row(&self, info: &ScreenInfo, y: i16) -> io::Result<()> {
-        let count = u32::from(info.window.right.abs_diff(info.window.left)) + 1;
+        self.erase_row_tail(info, y, 0)
+    }
+
+    fn erase_row_tail(&self, info: &ScreenInfo, y: i16, cells: usize) -> io::Result<()> {
+        let width = usize::from(info.window.right.abs_diff(info.window.left)) + 1;
+        if cells >= width {
+            return Ok(());
+        }
+        let count = (width - cells) as u32;
         let origin = Coord {
-            x: info.window.left,
+            x: info.window.left + cells as i16,
             y,
         };
         let mut written = 0;

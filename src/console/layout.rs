@@ -80,14 +80,24 @@ impl Glyphs {
         self.0[i.saturating_add_signed(by).min(self.0.len() - 1)].0
     }
 
-    pub fn row_text<'a>(&self, line: &'a str, row: &Range<usize>, width: usize) -> &'a str {
+    pub fn row_text<'a>(
+        &self,
+        line: &'a str,
+        row: &Range<usize>,
+        width: usize,
+    ) -> (&'a str, usize) {
         let i = self.0.partition_point(|&(byte, _)| byte < row.start);
         // The whole grapheme cannot fit even on its own row. Never send
         // overflowing text to WriteConsoleW with automatic wrapping disabled.
         if !row.is_empty() && self.0[i].1 > width {
-            "?"
+            ("?", 1)
         } else {
-            &line[row.clone()]
+            let cells = self.0[i..]
+                .iter()
+                .take_while(|&&(byte, _)| byte < row.end)
+                .map(|&(_, cells)| cells)
+                .sum();
+            (&line[row.clone()], cells)
         }
     }
 }
@@ -217,7 +227,20 @@ mod tests {
             .iter()
             .map(|r| glyphs.row_text(line, r, 1))
             .collect();
-        assert_eq!(displayed, ["?", "a", ""]);
+        assert_eq!(displayed, [("?", 1), ("a", 1), ("", 0)]);
         assert_eq!(layout.caret, (2, 0));
+    }
+
+    #[test]
+    fn row_text_reports_cells_not_bytes_for_tail_erasure() {
+        let line = "a日本é";
+        let glyphs = glyphs(line);
+        let layout = Layout::wrap(&glyphs, line.len(), 4);
+        let displayed: Vec<_> = layout
+            .rows
+            .iter()
+            .map(|r| glyphs.row_text(line, r, 4))
+            .collect();
+        assert_eq!(displayed, [("a日", 3), ("本é", 3)]);
     }
 }
