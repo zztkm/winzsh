@@ -21,6 +21,7 @@
 - Windows x64 で作業する。クローン後に [prek](https://prek.j178.dev/) を用意し、リポジトリのルートで `prek install` を一度実行する。
 - Rust・Cargo 設定などの変更時は、コミット前に Clippy が全 Cargo ターゲットを検査する。警告も失敗として扱う。Clippy だけを手動で実行するには `prek run cargo-clippy --all-files`。
 - CI と同じフックを全件実行するには `prek run --all-files`。その後 `cargo test --locked --all-targets` で Windows 統合テストまで実行する。フックの定義は [prek.toml](prek.toml)、CI の手順は [.github/workflows/ci.yml](.github/workflows/ci.yml) を参照する。
+- 性能のゴールデンファイルは `benchmarks/windows-x64.json`。更新は `python tools/bench.py --update` → `git diff -- benchmarks/windows-x64.json`。手順と計時範囲は [DEVELOPMENT.md](DEVELOPMENT.md) を参照。
 - 性能・対話の任意検証: `cargo build --locked --release` 後に `python tools/bench_ls.py`、`python tools/check_console.py`。Windows の Python 3 を使い、専用ディレクトリと専用コンソールで測る。測定条件・比較値・次の課題は [DEVELOPMENT.md](DEVELOPMENT.md) に記録している。
 - 絵文字を含む確定行の再描画はコンソールホストによって異なる。Rex で再現する場合は、上記ビルド後に `python tools/check_console.py --console-host "<Rex 同梱の OpenConsole.exe のパス>"` で同じホストの出力を検査できる。
 - Rust を更新するときは `Cargo.toml` の `rust-version` と `rust-toolchain.toml` の `channel` を同じバージョンにする。

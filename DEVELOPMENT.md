@@ -73,6 +73,28 @@
 - **次期仕様（P3 / 大）**: 関数と `$()` は SPEC の評価時期・状態分離・末尾改行の規則に沿って進める。まず複数行の入力境界と遅延評価をパーサーテストにし、その後に関数版プロンプトへ接続する。
 - 補完は PATH の列挙自体を毎回行うため、低速なネットワーク PATH や空の入力からの全件提示は別の負荷。実ネットワーク共有、コールドキャッシュ、長期常駐、IME、フォント・DPI・リサイズの組み合わせは今回未検証。
 
+## 性能のゴールデンファイル
+
+前回採用した Windows x64 計測は [`benchmarks/windows-x64.json`](benchmarks/windows-x64.json) に置く。Windows x64・Windows 版 Python 3・プロジェクト指定の Rust で、リポジトリのルートから次を実行する。release ビルドもスクリプトに含む。
+
+```text
+python tools/bench.py --update
+git diff -- benchmarks/windows-x64.json
+```
+
+採用する場合だけ JSON をコミットする。試しに測るだけなら `python tools/bench.py` は `target/windows-x64.json` に書き、追跡中の値には触れない。全ケースの計測と出力検証が済むまでは JSON を更新しない。過去の採用値同士は `git diff <以前のコミット> <以降のコミット> -- benchmarks/windows-x64.json` で比較できる。
+
+| ケース | 計時範囲と検証 |
+| --- | --- |
+| `startup/exit`、`ls/to-file` | プロセス起動から終了まで。空の専用プロファイルで `-c "exit 0"` と 5,000 ファイルの一覧出力を計測。後者は順序を含め全バイトを照合する。 |
+| `script/builtin`、`script/external` | 1 スクリプトで `echo ok`、または専用 PATH から `winzsh -c "echo ok"` を 32 回実行。32 行の出力を照合。ms/command は親の起動と stdout の受信を含む全体の中央値を回数で割った値。 |
+| `copy/direct`、`copy/pipe` | 4 MiB の固定バイナリを `cat input > result` と `cat input \| cat > result` でコピー。全バイトを照合。MiB/s は起動とファイル I/O 込みの中央値から算出する。 |
+| `console/*` | 下記の専用 conhost で 1 キー送信から VT 出力受信までを計時。短い行・折り返し行の編集、少数・多数候補の Tab と直接入力の対照。GUI 表示完了までの時間ではない。 |
+
+プロセス系は 3 回、対話系は 5 回予熱する。JSON の `summary` に回数・中央値・p95（nearest rank）、`samples_ms` に予熱を除く全試行の経過ミリ秒を実行順で残す。専用ファイルの準備と出力照合は計時外。差は合否条件にしない。比較時はまず `parameters`・ビルド・実行環境を確認し、ローカルと CI、ランナーイメージの違う結果などの差を製品の変化と取り違えないこと。
+
+GitHub Actions の **Benchmarks** は PR・main への push・手動実行で同じ計測を行う。ログに git diff を出し、候補の JSON を artifact `benchmark-windows-x64` に保存する。自動コミットはしない。CI の値を採用するときは artifact 内の `windows-x64.json` で追跡中の同名ファイルを置き換え、diff をレビューしてコミットする。長期履歴は artifact ではなく Git に残る。
+
 ## キー入力から VT 出力までのベンチマーク
 
 Windows x64 のリポジトリルートで実行する。Python 3 の追加パッケージは不要。
