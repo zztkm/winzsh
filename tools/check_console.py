@@ -54,12 +54,14 @@ def check_prompt_history(root, exe, host):
 
 def check_completion_list(root, exe, host):
     root.mkdir()
-    # Enough matches to scroll past the viewport. Include an exact directory
+    # More matches than fit below the wrapped input. Include an exact directory
     # match and a directory with spaces, just as in ordinary path completion.
     names = ["voxel-box", *(f"voxel-box-{i:02}" for i in range(12)), "voxel-box-card packs"]
     for name in names:
         (root / name).mkdir()
-    displayed = [(name + "\\").encode() for name in names]
+    matches = [(name + "\\").encode() for name in names]
+    # Two input rows and one ellipsis row leave space for five matches.
+    visible = matches[:5]
     env = {**os.environ, "HOME": str(root), "USERPROFILE": str(root), "PATH": str(root),
            "PROMPT": "list> ", "PROMPT_COMMAND": ""}
     transcript_file = root / "terminal.vt"
@@ -75,12 +77,12 @@ def check_completion_list(root, exe, host):
                 suffix = "' > picked"
                 send("echo 'vo" + suffix + "\x1b[D" * len(suffix) + "\t")
                 before = wait_for_output(session, transcript_file, b"xel-box")
-                if any(name in before for name in displayed):
+                if any(name in before for name in matches):
                     raise RuntimeError("the first Tab already listed candidates")
                 send("\t")
-                wait_for_output(session, transcript_file, displayed[-1])
-                # Third Tab must not print the list again. The next character
-                # goes inside the existing quotes, before the redirection.
+                wait_for_output(session, transcript_file, b"...")
+                # Third Tab leaves the list in place. The next character goes
+                # inside the existing quotes, before the redirection.
                 send("\t-c\t\rexit\r")
                 session.wait(timeout=12)
             finally:
@@ -88,10 +90,14 @@ def check_completion_list(root, exe, host):
                     session.kill()
                     session.wait(timeout=8)
     transcript = transcript_file.read_bytes()
-    offsets = [transcript.find(name) for name in displayed]
-    if -1 in offsets or offsets != sorted(offsets) or transcript.count(displayed[0]) != 1:
-        raise RuntimeError("completion matches were not printed in order, once")
-    if (root / "picked").read_bytes() != displayed[-1] + b"\n":
+    offsets = [transcript.find(name) for name in visible] + [transcript.find(b"...")]
+    if -1 in offsets or offsets != sorted(offsets) or transcript.count(visible[0]) != 1:
+        raise RuntimeError("completion matches were not displayed in order, once")
+    if any(name in transcript for name in matches[len(visible):-1]):
+        raise RuntimeError("the list exceeded the available rows")
+    if b"list> echo 'voxel-box'" in transcript[offsets[-1]:]:
+        raise RuntimeError("the prompt was repeated below the completion list")
+    if (root / "picked").read_bytes() != matches[-1] + b"\n":
         raise RuntimeError("listing changed the input or the quoted caret position")
 
 

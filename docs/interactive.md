@@ -22,7 +22,7 @@ winzsh starts in interactive mode when both standard input and output are connec
 
 For example, after running `cargo test --locked --all-targets`, type `cargo test --l` and press Tab to complete the command from history. Tab doesn't run it: you can edit it further or press Enter to run it.
 
-If `project-local` and `project-logs` both match `pro`, Tab fills in `project-lo`. Press Tab again to print the matches, one per line, without changing the input or moving the editing cursor. Directory names end with a path separator. Further presses don't cycle through the matches or reprint the list. Type another character to narrow the matches, then press Tab to complete the remaining match.
+If `project-local` and `project-logs` both match `pro`, Tab fills in `project-lo`. Press Tab again to show the matches below the current input, without starting a new prompt or changing the input or cursor. Directory names end with a path separator. If the list is too long to fit, it ends with `...` when there is room. Further Tab presses leave it in place. The list disappears when you resume editing, submit the line, or cancel it. Type another character to narrow the matches, then press Tab again to complete.
 
 History matches come from the current session and must start with the exact text you've entered, including case, spaces, and quotes. On an empty or whitespace-only line, or when the cursor is in the middle of a line, Tab only completes commands and paths. Use Ctrl+R when you want to browse matching history entries.
 

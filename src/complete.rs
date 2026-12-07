@@ -245,21 +245,35 @@ pub struct Candidates<'h> {
 }
 
 impl Candidates<'_> {
-    pub fn names(&self) -> impl Iterator<Item = &str> {
+    pub fn into_names(self) -> Vec<String> {
         // Sort by name, not by the separator appended to directories.
-        let mut words: Vec<_> = self.words.iter().collect();
-        words.sort_unstable_by_key(|&(key, _)| key.trim_end_matches(['\\', '/']));
+        let mut words: Vec<_> = self.words.into_iter().collect();
+        words.sort_unstable_by(|(a, _), (b, _)| {
+            a.trim_end_matches(['\\', '/'])
+                .cmp(b.trim_end_matches(['\\', '/']))
+        });
         words
             .into_iter()
-            .map(|(_, (name, _))| name.as_str())
-            .chain(self.history.iter().copied())
+            .map(|(_, (name, _))| name)
+            .chain(self.history.into_iter().map(str::to_owned))
+            .collect()
     }
 }
 
 pub enum NextTab<'h> {
     Complete,
     Show(Candidates<'h>),
+    Listed(Vec<String>),
     Ignore,
+}
+
+impl NextTab<'_> {
+    pub fn listed(&self) -> &[String] {
+        match self {
+            Self::Listed(names) => names,
+            _ => &[],
+        }
+    }
 }
 
 pub struct Completion<'h> {
@@ -515,7 +529,7 @@ mod tests {
             assert_eq!(line, "cd voxel-box");
             assert_eq!(cursor, line.len());
             assert_eq!(
-                list.names().collect::<Vec<_>>(),
+                list.into_names(),
                 [r"voxel-box\", r"voxel-box-card packs\", "voxel-box-notes"]
             );
         }
@@ -537,7 +551,7 @@ mod tests {
         assert_eq!(line, "echo pick-lo");
         assert_eq!(cursor, line.len());
         assert_eq!(
-            list.names().collect::<Vec<_>>(),
+            list.into_names(),
             ["pick-logs", "echo pick-lo", "echo pick-local"]
         );
     }

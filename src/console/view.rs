@@ -86,8 +86,14 @@ impl<'a> InputView<'a> {
         Ok(top as i16..bottom as i16)
     }
 
-    pub fn redraw(&mut self, line: &str, glyphs: &Glyphs, cursor: usize) -> io::Result<()> {
-        self.paint(line, glyphs, cursor, None)
+    pub fn redraw(
+        &mut self,
+        line: &str,
+        glyphs: &Glyphs,
+        cursor: usize,
+        candidates: &[String],
+    ) -> io::Result<()> {
+        self.paint(line, glyphs, cursor, None, candidates)
     }
 
     pub fn redraw_search(&mut self, query: &str, candidate: Option<&str>) -> io::Result<()> {
@@ -96,7 +102,7 @@ impl<'a> InputView<'a> {
         let line = candidate.unwrap_or("(no match)");
         let glyphs = self.glyphs(line)?;
         // Keep the caret by the query even when a long match wraps offscreen.
-        self.paint(line, &glyphs, 0, Some((&prompt, &prompt_glyphs)))
+        self.paint(line, &glyphs, 0, Some((&prompt, &prompt_glyphs)), &[])
     }
 
     fn paint(
@@ -105,6 +111,7 @@ impl<'a> InputView<'a> {
         glyphs: &Glyphs,
         cursor: usize,
         prompt_override: Option<(&Prompt, &Glyphs)>,
+        candidates: &[String],
     ) -> io::Result<()> {
         let screen = self.screen;
         let mut info = screen.info()?;
@@ -115,7 +122,14 @@ impl<'a> InputView<'a> {
         let prompt_len = prompt.text.len();
         let layout = Layout::input(prompt_glyphs, glyphs, cursor, width);
         self.first = layout.first_visible(self.first, height);
-        let rows = layout.rows.len().min(height) as i16;
+        let input_count = layout.rows.len().min(height);
+        let input_rows = &layout.rows[self.first..][..input_count];
+        // Give the editable line priority. The list is part of the live view,
+        // never allowed to grow past the viewport into scrollback.
+        let completions = completion_rows(candidates, width, height - input_count, |name| {
+            Glyphs::new(name, |g| self.widths.measure(screen, g))
+        })?;
+        let rows = (input_count + completions.len()) as i16;
         let mut top = footprint.start;
         for y in top.saturating_add(rows)..footprint.end {
             screen.erase_row(&info, y)?;
@@ -139,19 +153,19 @@ impl<'a> InputView<'a> {
         self.caret_row = layout.caret.0 - self.first;
         self.buffer_width = info.size.x;
         self.painted.resize_with(rows as usize, String::new);
-        for (offset, row) in layout.rows[self.first..]
-            .iter()
-            .take(rows as usize)
-            .enumerate()
-        {
+        for (offset, painted) in self.painted.iter_mut().enumerate() {
             let y = top + offset as i16;
             screen.erase_row(&info, y)?;
             screen.position(Coord {
                 x: info.window.left,
                 y,
             })?;
-            let painted = &mut self.painted[offset];
             painted.clear();
+            let Some(row) = input_rows.get(offset) else {
+                painted.push_str(completions[offset - input_count]);
+                screen.write(painted)?;
+                continue;
+            };
             if row.start < prompt_len {
                 let range = row.start..row.end.min(prompt_len);
                 let text = prompt_glyphs.row_text(&prompt.text, &range, width);
@@ -173,31 +187,6 @@ impl<'a> InputView<'a> {
     }
 
     pub fn finish(&mut self, line: &str, suffix: &str) -> io::Result<()> {
-        self.write_transcript(line, suffix, std::iter::empty())
-    }
-
-    pub fn show_completions<'b>(
-        &mut self,
-        line: &str,
-        candidates: impl Iterator<Item = &'b str>,
-    ) -> io::Result<()> {
-        self.write_transcript(line, "", candidates)?;
-        // The next redraw starts at the live cursor below the list. The old
-        // input and the list are now part of the scrollback, not the editor.
-        self.first = 0;
-        self.painted.clear();
-        self.buffer_width = 0;
-        self.caret_row = 0;
-        self.caret_byte = 0;
-        Ok(())
-    }
-
-    fn write_transcript<'b>(
-        &mut self,
-        line: &str,
-        suffix: &str,
-        candidates: impl Iterator<Item = &'b str>,
-    ) -> io::Result<()> {
         let screen = self.screen;
         let info = screen.info()?;
         let footprint = self.footprint(&info)?;
@@ -216,28 +205,62 @@ impl<'a> InputView<'a> {
         screen.write_prompt(self.prompt, 0, &self.prompt.text)?;
         screen.write(line)?;
         screen.write(suffix)?;
-        self.end_transcript_line(
-            self.prompt.text.is_empty() && line.is_empty() && suffix.is_empty(),
-        )?;
-        for name in candidates {
-            self.screen.write(name)?;
-            self.end_transcript_line(name.is_empty())?;
+        if screen.info()?.cursor.x != 0
+            || (self.prompt.text.is_empty() && line.is_empty() && suffix.is_empty())
+        {
+            screen.write("\r\n")?;
         }
         Ok(())
     }
+}
 
-    fn end_transcript_line(&self, empty: bool) -> io::Result<()> {
-        if empty || self.screen.info()?.cursor.x != 0 {
-            self.screen.write("\r\n")?;
-        }
-        Ok(())
+fn completion_rows(
+    candidates: &[String],
+    width: usize,
+    available: usize,
+    mut glyphs: impl FnMut(&str) -> io::Result<Glyphs>,
+) -> io::Result<Vec<&str>> {
+    let mut rows = Vec::new();
+    if available == 0 {
+        return Ok(rows);
     }
+    for name in candidates {
+        let glyphs = glyphs(name)?;
+        // Wrapping reserves a caret row after an exact fit. Candidates
+        // don't have a caret, so don't show that empty row.
+        for row in Layout::wrap(&glyphs, 0, width).rows {
+            if row.is_empty() {
+                continue;
+            }
+            if rows.len() == available {
+                *rows.last_mut().unwrap() = &"..."[..width.min(3)];
+                return Ok(rows);
+            }
+            rows.push(glyphs.row_text(name, &row, width));
+        }
+    }
+    Ok(rows)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::console::Rect;
+
+    #[test]
+    fn completion_rows_wrap_and_leave_room_for_the_input() {
+        let candidates = ["abcd", "efghij", "k"].map(String::from);
+        let rows = |available| {
+            completion_rows(&candidates, 4, available, |text| {
+                Glyphs::new(text, |_| unreachable!("ASCII fixture"))
+            })
+            .unwrap()
+        };
+        assert!(rows(0).is_empty());
+        assert_eq!(rows(1), ["..."]);
+        assert_eq!(rows(3), ["abcd", "efgh", "..."]);
+        assert_eq!(rows(4), ["abcd", "efgh", "ij", "k"]);
+    }
 
     #[test]
     fn locates_all_old_rows_after_scroll_and_buffer_reflow() {

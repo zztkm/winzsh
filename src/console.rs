@@ -352,7 +352,7 @@ impl Editor {
         let mut high_surrogate = None;
         let mut view = InputView::new(&prompt, &self.screen)?;
         let mut glyphs = view.glyphs(&line)?;
-        view.redraw(&line, &glyphs, cursor)?;
+        view.redraw(&line, &glyphs, cursor, &[])?;
         loop {
             let event = self.event()?;
             if event.kind == WINDOW_BUFFER_SIZE_EVENT {
@@ -360,7 +360,7 @@ impl Editor {
                 if let Some(active) = &search {
                     view.redraw_search(active.query(), active.selected())?;
                 } else {
-                    view.redraw(&line, &glyphs, cursor)?;
+                    view.redraw(&line, &glyphs, cursor, next_tab.listed())?;
                 }
                 continue;
             }
@@ -432,10 +432,11 @@ impl Editor {
                     return Ok(Read::Eof);
                 }
                 0x0d => break, // Enter
+                0x09 if matches!(next_tab, NextTab::Listed(_)) => continue,
                 0x09 => {
                     // Tab
                     for _ in 0..key.repeats {
-                        match &next_tab {
+                        match next_tab {
                             NextTab::Complete => {
                                 let Some(completion) =
                                     Completion::new(&line, cursor, shell, &self.history)
@@ -445,11 +446,10 @@ impl Editor {
                                 next_tab = completion.apply(&mut line, &mut cursor);
                             }
                             NextTab::Show(candidates) => {
-                                view.show_completions(&line, candidates.names())?;
-                                next_tab = NextTab::Ignore;
+                                next_tab = NextTab::Listed(candidates.into_names());
                                 break;
                             }
-                            NextTab::Ignore => break,
+                            NextTab::Listed(_) | NextTab::Ignore => break,
                         }
                     }
                 }
@@ -506,7 +506,7 @@ impl Editor {
             } else {
                 glyphs = view.glyphs(&line)?;
                 cursor = glyphs.shift(cursor, 0);
-                view.redraw(&line, &glyphs, cursor)?;
+                view.redraw(&line, &glyphs, cursor, next_tab.listed())?;
             }
         }
         view.finish(&line, "")?;
