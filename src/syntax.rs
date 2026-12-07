@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{ops::Range, path::Path};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Part {
@@ -36,14 +36,27 @@ pub enum Redirect {
     Error { append: bool },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Token {
-    Word(Word),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Operator {
     Redirect(Redirect),
     Pipe,
     And,
     Or,
     Next,
+    Ampersand, // Incomplete && while editing; rejected when executing.
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lexeme {
+    Word,
+    Operator(Operator),
+    Comment,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Token {
+    Word(Word),
+    Operator(Operator),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -107,60 +120,125 @@ fn variable(
     Ok(())
 }
 
-fn word_boundary(ch: char) -> bool {
+pub(crate) fn word_boundary(ch: char) -> bool {
     ch.is_whitespace() || matches!(ch, ';' | '|' | '&' | '<' | '>')
 }
 
-fn lex(line: &str) -> SyntaxResult<Vec<Token>> {
-    let mut chars = line.chars().peekable();
-    let mut tokens = Vec::new();
+// Call only at a token boundary: the 2 in "word2>" belongs to the word.
+pub(crate) fn leading_operator(input: &str) -> Option<(Operator, usize)> {
+    Some(match input.as_bytes() {
+        [b'2', b'>', rest @ ..] => {
+            let append = rest.starts_with(b">");
+            (
+                Operator::Redirect(Redirect::Error { append }),
+                2 + usize::from(append),
+            )
+        }
+        [b'>', rest @ ..] => {
+            let append = rest.starts_with(b">");
+            (
+                Operator::Redirect(Redirect::Output { append }),
+                1 + usize::from(append),
+            )
+        }
+        [b'<', ..] => (Operator::Redirect(Redirect::Input), 1),
+        [b'|', b'|', ..] => (Operator::Or, 2),
+        [b'|', ..] => (Operator::Pipe, 1),
+        [b'&', b'&', ..] => (Operator::And, 2),
+        [b'&', ..] => (Operator::Ampersand, 1),
+        [b';', ..] => (Operator::Next, 1),
+        _ => return None,
+    })
+}
+
+fn quote_delimiter(quote: &mut Option<char>, ch: char) -> bool {
+    if *quote == Some(ch) {
+        *quote = None;
+    } else if quote.is_none() && matches!(ch, '\'' | '"') {
+        *quote = Some(ch);
+    } else {
+        return false;
+    }
+    true
+}
+
+/// Scan byte ranges without requiring a complete command or a closing quote.
+pub(crate) fn lexemes(line: &str) -> impl Iterator<Item = (Lexeme, Range<usize>)> + '_ {
+    let mut rest = line;
+    std::iter::from_fn(move || {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            return None;
+        }
+        let start = line.len() - rest.len();
+        let (kind, len) = if rest.starts_with('#') {
+            (Lexeme::Comment, rest.len())
+        } else if let Some((op, len)) = leading_operator(rest) {
+            (Lexeme::Operator(op), len)
+        } else {
+            let mut quote = None;
+            let len = rest
+                .find(|ch| {
+                    if quote.is_none() && word_boundary(ch) {
+                        return true;
+                    }
+                    quote_delimiter(&mut quote, ch);
+                    false
+                })
+                .unwrap_or(rest.len());
+            (Lexeme::Word, len)
+        };
+        rest = &rest[len..];
+        Some((kind, start..start + len))
+    })
+}
+
+fn decode_word(raw: &str) -> SyntaxResult<(Word, Option<char>)> {
+    let mut chars = raw.chars().peekable();
+    let mut parts = Vec::new();
+    if raw
+        .strip_prefix('~')
+        .is_some_and(|tail| tail.is_empty() || tail.starts_with(['\\', '/']))
+    {
+        chars.next();
+        parts.push(Part::Home(chars.next()));
+    }
+    let mut quote = None;
     while let Some(ch) = chars.next() {
-        let token = match ch {
-            '#' => break,
-            ch if ch.is_whitespace() => continue,
-            ';' => Token::Next,
-            '|' if chars.next_if_eq(&'|').is_some() => Token::Or,
-            '|' => Token::Pipe,
-            '&' if chars.next_if_eq(&'&').is_some() => Token::And,
-            '&' => return Err("expected && (background jobs are not supported)"),
-            '<' => Token::Redirect(Redirect::Input),
-            '>' => Token::Redirect(Redirect::Output {
-                append: chars.next_if_eq(&'>').is_some(),
-            }),
-            '2' if chars.next_if_eq(&'>').is_some() => Token::Redirect(Redirect::Error {
-                append: chars.next_if_eq(&'>').is_some(),
-            }),
-            _ => {
-                let mut parts = Vec::new();
-                let mut next = Some(ch);
-                if ch == '~'
-                    && chars
-                        .peek()
-                        .is_none_or(|&c| matches!(c, '\\' | '/') || word_boundary(c))
-                {
-                    parts.push(Part::Home(chars.next_if(|&c| matches!(c, '\\' | '/'))));
-                    next = chars.next_if(|&c| !word_boundary(c));
-                }
-                let mut quote = None;
-                while let Some(ch) = next {
-                    match (quote, ch) {
-                        (Some(q), ch) if q == ch => quote = None,
-                        (None, '\'' | '"') => quote = Some(ch),
-                        (None | Some('"'), '$') => variable(&mut parts, &mut chars)?,
-                        _ => literal(&mut parts, ch),
-                    }
-                    if quote.is_none() && chars.peek().is_some_and(|&c| word_boundary(c)) {
-                        break;
-                    }
-                    next = chars.next();
-                }
+        if quote_delimiter(&mut quote, ch) {
+            continue;
+        }
+        if ch == '$' && quote != Some('\'') {
+            variable(&mut parts, &mut chars)?;
+        } else {
+            literal(&mut parts, ch);
+        }
+    }
+    Ok((Word(parts), quote))
+}
+
+/// Decode the slice up to the caret and report the quote (if any) still open there.
+pub(crate) fn decode_word_prefix(raw: &str) -> SyntaxResult<(Word, Option<char>)> {
+    decode_word(raw)
+}
+
+fn lex(line: &str) -> SyntaxResult<Vec<Token>> {
+    let mut tokens = Vec::new();
+    for (kind, span) in lexemes(line) {
+        match kind {
+            Lexeme::Comment => break,
+            Lexeme::Operator(Operator::Ampersand) => {
+                return Err("expected && (background jobs are not supported)");
+            }
+            Lexeme::Operator(op) => tokens.push(Token::Operator(op)),
+            Lexeme::Word => {
+                let (word, quote) = decode_word(&line[span])?;
                 if quote.is_some() {
                     return Err("unclosed quote");
                 }
-                Token::Word(Word(parts))
+                tokens.push(Token::Word(word));
             }
-        };
-        tokens.push(token);
+        }
     }
     Ok(tokens)
 }
@@ -194,8 +272,8 @@ pub fn parse(line: &str) -> SyntaxResult<Program> {
                             command.words.push(word);
                         }
                     }
-                    Some(Token::Redirect(_)) => {
-                        if let Some(Token::Redirect(op)) = tokens.next() {
+                    Some(Token::Operator(Operator::Redirect(_))) => {
+                        if let Some(Token::Operator(Operator::Redirect(op))) = tokens.next() {
                             let Some(Token::Word(path)) = tokens.next() else {
                                 return Err("expected a path after redirection");
                             };
@@ -209,16 +287,21 @@ pub fn parse(line: &str) -> SyntaxResult<Program> {
                 return Err("expected a command");
             }
             pipeline.push(command);
-            if tokens.next_if_eq(&Token::Pipe).is_none() {
+            if tokens
+                .next_if_eq(&Token::Operator(Operator::Pipe))
+                .is_none()
+            {
                 break;
             }
         }
         program.push((condition, pipeline));
         condition = match tokens.next() {
-            Some(Token::Next) => Condition::Always,
-            Some(Token::And) if tokens.peek().is_some() => Condition::Success,
-            Some(Token::Or) if tokens.peek().is_some() => Condition::Failure,
-            Some(Token::And | Token::Or) => return Err("expected a command after && or ||"),
+            Some(Token::Operator(Operator::Next)) => Condition::Always,
+            Some(Token::Operator(Operator::And)) if tokens.peek().is_some() => Condition::Success,
+            Some(Token::Operator(Operator::Or)) if tokens.peek().is_some() => Condition::Failure,
+            Some(Token::Operator(Operator::And | Operator::Or)) => {
+                return Err("expected a command after && or ||");
+            }
             None => break,
             _ => unreachable!(),
         };
@@ -233,6 +316,36 @@ pub fn explicit_path(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spans_distinguish_operators_from_digits_and_quotes_in_words() {
+        use Lexeme::{Comment, Word};
+        let line = r#"echo x2>"出 力" 2>>'err|log' && echo '#' # 2>"#;
+        let actual: Vec<_> = lexemes(line)
+            .map(|(kind, span)| (kind, &line[span]))
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                (Word, "echo"),
+                (Word, "x2"),
+                (
+                    Lexeme::Operator(Operator::Redirect(Redirect::Output { append: false })),
+                    ">"
+                ),
+                (Word, r#""出 力""#),
+                (
+                    Lexeme::Operator(Operator::Redirect(Redirect::Error { append: true })),
+                    "2>>"
+                ),
+                (Word, "'err|log'"),
+                (Lexeme::Operator(Operator::And), "&&"),
+                (Word, "echo"),
+                (Word, "'#'"),
+                (Comment, "# 2>"),
+            ]
+        );
+    }
 
     #[test]
     fn windows_paths_and_quoting() {
