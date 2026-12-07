@@ -12,12 +12,16 @@ use std::{
 pub struct Temp(pub PathBuf);
 impl Temp {
     pub fn new() -> Self {
+        Self::new_in(&env::temp_dir())
+    }
+
+    pub fn new_in(root: &Path) -> Self {
         static ID: AtomicU64 = AtomicU64::new(0);
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = env::temp_dir().join(format!(
+        let path = root.join(format!(
             "winzsh-test-{}-{timestamp}-{}",
             std::process::id(),
             ID.fetch_add(1, Ordering::Relaxed)

@@ -122,4 +122,16 @@ Cargo-mutants の集計・差分はローカルの `target/verification/{before,
 
 ## Windows パス表現の固定ケース
 
-`cargo test --locked --test windows windows_path_` で再現できる。相対・`.\` 付き・絶対パスと、ASCII・空白・日本語・アポストロフィを含む名前の全 12 通りで、`cat` が返すバイト列と `cd` 後の `pwd` を照合する。別の固定ケースでは、同じドライブと接尾部を持つ `C:foo` と `C:\foo` が異なる内容のファイルを読むことを確認する。ドライブ文字は一時ディレクトリから取り、UNC 上ではドライブ相対パスのケースを実行しない。ネットワーク共有、別ドライブ、拡張長パスは対象外。
+`cargo test --locked --test windows windows_path_` で再現できる。相対・`.\` 付き・絶対パスと、ASCII・空白・日本語・アポストロフィを含む名前の全 12 通りで、`cat` が返すバイト列と `cd` 後の `pwd` を照合する。別の固定ケースでは、同じドライブと接尾部を持つ `C:foo` と `C:\foo` が異なる内容のファイルを読むことを確認する。ドライブ文字は一時ディレクトリから取り、UNC 上ではドライブ相対パスのケースを実行しない。
+
+通常のテストには `\\?\` 付きの短い絶対パスと、接頭辞を除いても UTF-16 で 260 コード単位を超えるパスを含める。どちらも絶対パスの `cat`、`cd` 後の `pwd`、移動後の相対 `cat` を照合する。接頭辞なしの長いパスや外部コマンドへの引数渡しは、この検証には含めない。
+
+UNC と別ドライブは、必要な環境がない場合に成功と数えないよう既定では `ignored` とする。実行する場合は、書き込み可能なテスト専用ディレクトリを指定する。各テストはその中の固有の一時ディレクトリだけを使う。UNC では `cd` / `pwd` / `cat` と、UNC を現在地とした `.cmd` の明示的拒否を確認する。別ドライブではドライブ文字を切り替えた後、元のドライブにある同名ファイルを読まないことを確認する。
+
+```powershell
+$env:WINZSH_TEST_UNC_ROOT = '\\server\share\winzsh-tests'
+cargo test --locked --test windows windows_path_unc -- --ignored
+
+$env:WINZSH_TEST_OTHER_DRIVE_ROOT = 'D:\winzsh-tests'
+cargo test --locked --test windows windows_path_changes_drive -- --ignored
+```

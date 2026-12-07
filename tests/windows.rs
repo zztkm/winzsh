@@ -157,6 +157,134 @@ fn windows_path_drive_relative_and_absolute_can_read_different_files() {
     }
 }
 
+fn assert_cd_pwd_and_relative_cat(f: &Fixture, directory: &Path, bytes: &[u8]) {
+    let output = f.run(&format!(
+        r#"cd "{}" && pwd && cat payload.bin"#,
+        directory.display()
+    ));
+    assert!(output.status.success(), "{directory:?}: {output:?}");
+    assert!(output.stderr.is_empty(), "{directory:?}: {output:?}");
+    let [reported, payload] = output
+        .stdout
+        .splitn(2, |&b| b == b'\n')
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    assert_eq!(Path::new(text(reported)), directory);
+    assert_eq!(payload, bytes, "{directory:?}");
+}
+
+fn configured_path_root(var: &str) -> PathBuf {
+    let root = PathBuf::from(
+        env::var_os(var)
+            .unwrap_or_else(|| panic!("set {var} to a dedicated writable test directory")),
+    );
+    assert!(root.is_absolute(), "{var} must be an absolute path");
+    root
+}
+
+fn path_prefix(path: &Path) -> std::path::Prefix<'_> {
+    match path.components().next() {
+        Some(std::path::Component::Prefix(prefix)) => prefix.kind(),
+        _ => panic!("expected a Windows path prefix: {path:?}"),
+    }
+}
+
+#[test]
+#[ignore = "requires WINZSH_TEST_UNC_ROOT: a writable UNC test directory"]
+fn windows_path_unc_supports_builtins_but_rejects_batch_cwd() {
+    use std::path::Prefix;
+    let root = configured_path_root("WINZSH_TEST_UNC_ROOT");
+    assert!(matches!(path_prefix(&root), Prefix::UNC(..)), "{root:?}");
+    let share = Temp::new_in(&root);
+    let f = Fixture::new();
+    fs::write(share.0.join("payload.bin"), b"UNC\0\r\n").unwrap();
+    assert_cd_pwd_and_relative_cat(&f, &share.0, b"UNC\0\r\n");
+
+    let batch = f.root().join("bin/visible.cmd");
+    fs::write(&batch, b"@echo batch-ran\r\n").unwrap();
+    let local = f.run(&format!(r#""{}""#, batch.display()));
+    assert!(local.status.success(), "{local:?}");
+    assert_eq!(text(&local.stdout).trim_end(), "batch-ran");
+
+    let output = f.run(&format!(
+        r#"cd "{}" && "{}""#,
+        share.0.display(),
+        batch.display()
+    ));
+    assert_eq!(output.status.code(), Some(126), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(
+        text(&output.stderr)
+            .contains("batch commands require a working directory with a drive letter"),
+        "{output:?}"
+    );
+}
+
+#[test]
+#[ignore = "requires WINZSH_TEST_OTHER_DRIVE_ROOT on a different writable drive"]
+fn windows_path_changes_drive_before_resolving_relative_paths() {
+    use std::path::Prefix;
+    let root = configured_path_root("WINZSH_TEST_OTHER_DRIVE_ROOT");
+    let f = Fixture::new();
+    let drive = |path: &Path| match path_prefix(path) {
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => letter.to_ascii_uppercase(),
+        _ => panic!("expected a drive-letter path: {path:?}"),
+    };
+    assert_ne!(
+        drive(&root),
+        drive(f.root()),
+        "test paths must use different drive letters"
+    );
+
+    let other = Temp::new_in(&root);
+    fs::write(f.root().join("payload.bin"), b"original drive").unwrap();
+    fs::write(other.0.join("payload.bin"), b"other drive\0\r\n").unwrap();
+    assert_cd_pwd_and_relative_cat(&f, &other.0, b"other drive\0\r\n");
+}
+
+fn verbatim_fixture(long: bool) {
+    use std::{os::windows::ffi::OsStrExt, path::Prefix};
+    let f = Fixture::new();
+    let root = fs::canonicalize(f.root()).unwrap();
+    assert!(
+        matches!(path_prefix(&root), Prefix::VerbatimDisk(_)),
+        "{root:?}"
+    );
+    let mut directory = root.join("拡張 パス");
+    if long {
+        while directory.as_os_str().encode_wide().count() <= 264 {
+            directory.push("long-path-component-0123456789");
+        }
+    } else {
+        assert!(
+            directory.as_os_str().encode_wide().count() < 260,
+            "{directory:?}"
+        );
+    }
+    fs::create_dir_all(&directory).unwrap();
+    let payload = directory.join("payload.bin");
+    fs::write(&payload, b"verbatim\0\r\n\xff").unwrap();
+    assert_cd_pwd_and_relative_cat(&f, &directory, b"verbatim\0\r\n\xff");
+
+    let direct = f.run(&format!(r#"cat "{}""#, payload.display()));
+    assert!(
+        direct.status.success() && direct.stderr.is_empty(),
+        "{payload:?}: {direct:?}"
+    );
+    assert_eq!(direct.stdout, b"verbatim\0\r\n\xff");
+}
+
+#[test]
+fn windows_path_verbatim_prefix_works_below_max_path() {
+    verbatim_fixture(false);
+}
+
+#[test]
+fn windows_path_verbatim_prefix_works_beyond_max_path() {
+    verbatim_fixture(true);
+}
+
 #[test]
 fn only_explicit_paths_or_path_entries_and_no_powershell_scripts() {
     let f = Fixture::new();
