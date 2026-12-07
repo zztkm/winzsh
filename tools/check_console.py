@@ -8,6 +8,18 @@ from tempfile import TemporaryDirectory
 from time import monotonic, perf_counter_ns, sleep
 
 
+def wait_for_output(session, transcript_file, marker):
+    deadline = monotonic() + 8
+    while monotonic() < deadline:
+        transcript = transcript_file.read_bytes()
+        if marker in transcript:
+            return transcript
+        if session.poll() is not None:
+            break
+        sleep(0.01)
+    raise RuntimeError(f"missing {marker!r} in console transcript")
+
+
 def check_prompt_history(root, exe, host):
     # Keep stdin open until exit: closing the ConPTY input pipe can tear down
     # the host before it has emitted the last repaint. A file drains VT output
@@ -24,11 +36,7 @@ def check_prompt_history(root, exe, host):
                 value = "か\u3099👩‍💻" * 10
                 session.stdin.write(f"echo 🦀\r\r\recho {value} >> result\r\x12か👩‍💻🦀".encode())
                 session.stdin.flush()
-                deadline = monotonic() + 8
-                while b"reverse-i-search" not in transcript_file.read_bytes():
-                    if monotonic() >= deadline or session.poll() is not None:
-                        raise RuntimeError("missing history search prompt in console transcript")
-                    sleep(0.01)
+                wait_for_output(session, transcript_file, b"reverse-i-search")
                 session.stdin.write(b"\x7f\r\x03exit\r")
                 session.stdin.flush()
                 session.wait(timeout=12)
@@ -42,6 +50,49 @@ def check_prompt_history(root, exe, host):
         raise RuntimeError("confirmed or recalled Unicode command differs from input")
     if "🌏" not in transcript or "🦀" not in transcript or "\ufffd" in transcript:
         raise RuntimeError("missing or replaced Unicode in the console transcript")
+
+
+def check_completion_list(root, exe, host):
+    root.mkdir()
+    # Enough matches to scroll past the viewport. Include an exact directory
+    # match and a directory with spaces, just as in ordinary path completion.
+    names = ["voxel-box", *(f"voxel-box-{i:02}" for i in range(12)), "voxel-box-card packs"]
+    for name in names:
+        (root / name).mkdir()
+    displayed = [(name + "\\").encode() for name in names]
+    env = {**os.environ, "HOME": str(root), "USERPROFILE": str(root), "PATH": str(root),
+           "PROMPT": "list> ", "PROMPT_COMMAND": ""}
+    transcript_file = root / "terminal.vt"
+    with transcript_file.open("wb") as vt:
+        with subprocess.Popen([host, "--headless", "--width", "28", "--height", "8",
+                               exe, "--no-rc"], cwd=root, env=env, stdin=subprocess.PIPE,
+                              stdout=vt) as session:
+            def send(keys):
+                session.stdin.write(keys.encode("ascii"))
+                session.stdin.flush()
+
+            try:
+                suffix = "' > picked"
+                send("echo 'vo" + suffix + "\x1b[D" * len(suffix) + "\t")
+                before = wait_for_output(session, transcript_file, b"xel-box")
+                if any(name in before for name in displayed):
+                    raise RuntimeError("the first Tab already listed candidates")
+                send("\t")
+                wait_for_output(session, transcript_file, displayed[-1])
+                # Third Tab must not print the list again. The next character
+                # goes inside the existing quotes, before the redirection.
+                send("\t-c\t\rexit\r")
+                session.wait(timeout=12)
+            finally:
+                if session.poll() is None:
+                    session.kill()
+                    session.wait(timeout=8)
+    transcript = transcript_file.read_bytes()
+    offsets = [transcript.find(name) for name in displayed]
+    if -1 in offsets or offsets != sorted(offsets) or transcript.count(displayed[0]) != 1:
+        raise RuntimeError("completion matches were not printed in order, once")
+    if (root / "picked").read_bytes() != displayed[-1] + b"\n":
+        raise RuntimeError("listing changed the input or the quoted caret position")
 
 
 def check(root, exe, probe_source):
@@ -161,11 +212,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--console-host", type=Path,
                         default=Path(os.environ["SystemRoot"]) / "System32/conhost.exe",
-                        help="headless host for the Unicode transcript check (e.g. OpenConsole.exe)")
+                        help="headless host for the transcript checks (e.g. OpenConsole.exe)")
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[1]
     exe = repo / "target/release/winzsh.exe"
     with TemporaryDirectory(prefix="check-console-", dir=repo / "target") as d:
         check_prompt_history(Path(d), exe, args.console_host)
+        check_completion_list(Path(d) / "completion-list", exe, args.console_host)
         check(Path(d), exe, repo / "tests/fixtures/probe.rs")
     print("private console checks passed")

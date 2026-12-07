@@ -173,6 +173,31 @@ impl<'a> InputView<'a> {
     }
 
     pub fn finish(&mut self, line: &str, suffix: &str) -> io::Result<()> {
+        self.write_transcript(line, suffix, std::iter::empty())
+    }
+
+    pub fn show_completions<'b>(
+        &mut self,
+        line: &str,
+        candidates: impl Iterator<Item = &'b str>,
+    ) -> io::Result<()> {
+        self.write_transcript(line, "", candidates)?;
+        // The next redraw starts at the live cursor below the list. The old
+        // input and the list are now part of the scrollback, not the editor.
+        self.first = 0;
+        self.painted.clear();
+        self.buffer_width = 0;
+        self.caret_row = 0;
+        self.caret_byte = 0;
+        Ok(())
+    }
+
+    fn write_transcript<'b>(
+        &mut self,
+        line: &str,
+        suffix: &str,
+        candidates: impl Iterator<Item = &'b str>,
+    ) -> io::Result<()> {
         let screen = self.screen;
         let info = screen.info()?;
         let footprint = self.footprint(&info)?;
@@ -191,10 +216,19 @@ impl<'a> InputView<'a> {
         screen.write_prompt(self.prompt, 0, &self.prompt.text)?;
         screen.write(line)?;
         screen.write(suffix)?;
-        if screen.info()?.cursor.x != 0
-            || (self.prompt.text.is_empty() && line.is_empty() && suffix.is_empty())
-        {
-            screen.write("\r\n")?;
+        self.end_transcript_line(
+            self.prompt.text.is_empty() && line.is_empty() && suffix.is_empty(),
+        )?;
+        for name in candidates {
+            self.screen.write(name)?;
+            self.end_transcript_line(name.is_empty())?;
+        }
+        Ok(())
+    }
+
+    fn end_transcript_line(&self, empty: bool) -> io::Result<()> {
+        if empty || self.screen.info()?.cursor.x != 0 {
+            self.screen.write("\r\n")?;
         }
         Ok(())
     }

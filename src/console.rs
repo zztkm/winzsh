@@ -1,6 +1,9 @@
 use std::{ffi::c_void, io, mem::MaybeUninit};
 
-use crate::{complete::Completion, state::Shell};
+use crate::{
+    complete::{Completion, NextTab},
+    state::Shell,
+};
 
 mod history_search;
 mod layout;
@@ -344,7 +347,7 @@ impl Editor {
         let mut cursor = 0;
         let mut history_pos = self.history.len();
         let mut draft = String::new();
-        let mut wait_for_completion_edit = false;
+        let mut next_tab = NextTab::Complete;
         let mut search: Option<HistorySearch<'_>> = None;
         let mut high_surrogate = None;
         let mut view = InputView::new(&prompt, &self.screen)?;
@@ -387,7 +390,7 @@ impl Editor {
             }
             .filter(|ch| !ch.is_control());
             if key.virtual_key != 0x09 {
-                wait_for_completion_edit = false;
+                next_tab = NextTab::Complete;
             }
             match key.virtual_key {
                 _ if (key.virtual_key == 0x43 && ctrl) || key.unit == 3 => {
@@ -432,14 +435,22 @@ impl Editor {
                 0x09 => {
                     // Tab
                     for _ in 0..key.repeats {
-                        if wait_for_completion_edit {
-                            break;
+                        match &next_tab {
+                            NextTab::Complete => {
+                                let Some(completion) =
+                                    Completion::new(&line, cursor, shell, &self.history)
+                                else {
+                                    break;
+                                };
+                                next_tab = completion.apply(&mut line, &mut cursor);
+                            }
+                            NextTab::Show(candidates) => {
+                                view.show_completions(&line, candidates.names())?;
+                                next_tab = NextTab::Ignore;
+                                break;
+                            }
+                            NextTab::Ignore => break,
                         }
-                        let Some(candidate) = Completion::new(&line, cursor, shell, &self.history)
-                        else {
-                            break;
-                        };
-                        wait_for_completion_edit = candidate.apply(&mut line, &mut cursor);
                     }
                 }
                 0x26 if history_pos > 0 => {

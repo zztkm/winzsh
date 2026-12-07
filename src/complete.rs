@@ -1,4 +1,10 @@
-use std::{collections::BTreeMap, fs, ops::Range, os::windows::fs::MetadataExt, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    ops::Range,
+    os::windows::fs::MetadataExt,
+    path::Path,
+};
 
 use crate::{
     batch,
@@ -9,6 +15,8 @@ use crate::{
         word_boundary,
     },
 };
+
+type Words = BTreeMap<String, (String, bool)>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WordRole {
@@ -106,7 +114,7 @@ fn quote_word(word: &str) -> String {
     }
 }
 
-fn add(candidates: &mut BTreeMap<String, (String, bool)>, name: String, directory: bool) {
+fn add(candidates: &mut Words, name: String, directory: bool) {
     if !name.chars().any(char::is_control) {
         candidates
             .entry(name.to_uppercase())
@@ -229,13 +237,38 @@ fn replace_word(
     (new, cursor)
 }
 
-pub struct Completion {
-    replacement: Option<(String, usize)>,
-    wait_for_edit: bool,
+// Keep the original matches: filling the prefix can move the cursor or make
+// a history entry identical to the edited line, so recomputing can lose matches.
+pub struct Candidates<'h> {
+    words: Words,
+    history: BTreeSet<&'h str>,
 }
 
-impl Completion {
-    pub fn new(line: &str, cursor: usize, shell: &Shell, history: &[String]) -> Option<Self> {
+impl Candidates<'_> {
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        // Sort by name, not by the separator appended to directories.
+        let mut words: Vec<_> = self.words.iter().collect();
+        words.sort_unstable_by_key(|&(key, _)| key.trim_end_matches(['\\', '/']));
+        words
+            .into_iter()
+            .map(|(_, (name, _))| name.as_str())
+            .chain(self.history.iter().copied())
+    }
+}
+
+pub enum NextTab<'h> {
+    Complete,
+    Show(Candidates<'h>),
+    Ignore,
+}
+
+pub struct Completion<'h> {
+    replacement: Option<(String, usize)>,
+    next_tab: NextTab<'h>,
+}
+
+impl<'h> Completion<'h> {
+    pub fn new(line: &str, cursor: usize, shell: &Shell, history: &'h [String]) -> Option<Self> {
         let target = target(line, cursor, shell);
         let words = target
             .as_ref()
@@ -247,11 +280,12 @@ impl Completion {
             if let Some(first) = recalled.next() {
                 // History preserves exact spelling, quoting and whitespace.
                 let mut common = first.as_str();
-                let mut distinct = false;
+                let mut history = BTreeSet::from([common]);
                 for entry in recalled {
-                    distinct |= entry != first;
+                    history.insert(entry);
                     common = common_prefix(common, entry);
                 }
+                let mut distinct = history.len() > 1;
                 if let Some(target) = &target {
                     for (name, is_dir) in words.values() {
                         let (word, _) = replace_word(line, target, &quote_word(name), !is_dir);
@@ -277,9 +311,14 @@ impl Completion {
                 }
                 return Some(Self {
                     replacement: (common.len() > line.len()).then(|| (common.into(), common.len())),
-                    // Another Tab may continue only if this is also the
-                    // sole word result (identical history lines don't count).
-                    wait_for_edit: words.is_empty() || distinct,
+                    next_tab: if distinct {
+                        NextTab::Show(Candidates { words, history })
+                    } else if words.is_empty() {
+                        // A sole history result completes the whole line, not a word.
+                        NextTab::Ignore
+                    } else {
+                        NextTab::Complete
+                    },
                 });
             }
         }
@@ -289,7 +328,7 @@ impl Completion {
         if words.len() == 1 {
             return Some(Self {
                 replacement: Some(replace_word(line, &target, &quote_word(name), !is_dir)),
-                wait_for_edit: false,
+                next_tab: NextTab::Complete,
             });
         }
 
@@ -319,11 +358,14 @@ impl Completion {
             });
         Some(Self {
             replacement,
-            wait_for_edit: true,
+            next_tab: NextTab::Show(Candidates {
+                words,
+                history: BTreeSet::new(),
+            }),
         })
     }
 
-    fn word_candidates(target: &Target, shell: &Shell) -> BTreeMap<String, (String, bool)> {
+    fn word_candidates(target: &Target, shell: &Shell) -> Words {
         let prefix = &target.prefix;
         let mut candidates = BTreeMap::new();
         let command = target.role == WordRole::CommandName;
@@ -398,12 +440,12 @@ impl Completion {
         candidates
     }
 
-    pub fn apply(self, line: &mut String, cursor: &mut usize) -> bool {
+    pub fn apply(self, line: &mut String, cursor: &mut usize) -> NextTab<'h> {
         if let Some((new, pos)) = self.replacement {
             *line = new;
             *cursor = pos;
         }
-        self.wait_for_edit
+        self.next_tab
     }
 }
 
@@ -451,8 +493,53 @@ mod tests {
     ) -> (String, usize, bool) {
         let completion = Completion::new(line, cursor, shell, history).unwrap();
         let mut result = line.to_owned();
-        let wait = completion.apply(&mut result, &mut cursor);
-        (result, cursor, wait)
+        let next_tab = completion.apply(&mut result, &mut cursor);
+        (result, cursor, !matches!(next_tab, NextTab::Complete))
+    }
+
+    #[test]
+    fn offers_paths_for_listing_with_or_without_a_prefix_extension() {
+        let dir = Temp::new();
+        fs::create_dir(dir.0.join("voxel-box-card packs")).unwrap();
+        fs::create_dir(dir.0.join("voxel-box")).unwrap();
+        fs::write(dir.0.join("voxel-box-notes"), "").unwrap();
+        let mut shell = Shell::new().unwrap();
+        shell.cwd.clone_from(&dir.0);
+        for input in ["cd vo", "cd voxel-box"] {
+            let mut line = input.to_owned();
+            let mut cursor = line.len();
+            let completion = Completion::new(&line, cursor, &shell, &[]).unwrap();
+            let NextTab::Show(list) = completion.apply(&mut line, &mut cursor) else {
+                panic!("expected ambiguous completion for {input}");
+            };
+            assert_eq!(line, "cd voxel-box");
+            assert_eq!(cursor, line.len());
+            assert_eq!(
+                list.names().collect::<Vec<_>>(),
+                [r"voxel-box\", r"voxel-box-card packs\", "voxel-box-notes"]
+            );
+        }
+    }
+
+    #[test]
+    fn listing_keeps_the_original_history_matches_and_removes_duplicates() {
+        let dir = Temp::new();
+        let mut shell = Shell::new().unwrap();
+        shell.cwd.clone_from(&dir.0);
+        fs::write(dir.0.join("pick-logs"), "").unwrap();
+        let history = ["echo pick-local", "echo pick-lo", "echo pick-local"].map(String::from);
+        let mut line = "echo pick-".to_owned();
+        let mut cursor = line.len();
+        let completion = Completion::new(&line, cursor, &shell, &history).unwrap();
+        let NextTab::Show(list) = completion.apply(&mut line, &mut cursor) else {
+            panic!("expected ambiguous completion");
+        };
+        assert_eq!(line, "echo pick-lo");
+        assert_eq!(cursor, line.len());
+        assert_eq!(
+            list.names().collect::<Vec<_>>(),
+            ["pick-logs", "echo pick-lo", "echo pick-local"]
+        );
     }
 
     #[test]
