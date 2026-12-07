@@ -344,7 +344,7 @@ impl Editor {
         let mut cursor = 0;
         let mut history_pos = self.history.len();
         let mut draft = String::new();
-        let mut completion: Option<Completion> = None;
+        let mut wait_for_completion_edit = false;
         let mut search: Option<HistorySearch<'_>> = None;
         let mut high_surrogate = None;
         let mut view = InputView::new(&prompt, &self.screen)?;
@@ -387,7 +387,7 @@ impl Editor {
             }
             .filter(|ch| !ch.is_control());
             if key.virtual_key != 0x09 {
-                completion = None;
+                wait_for_completion_edit = false;
             }
             match key.virtual_key {
                 _ if (key.virtual_key == 0x43 && ctrl) || key.unit == 3 => {
@@ -432,15 +432,14 @@ impl Editor {
                 0x09 => {
                     // Tab
                     for _ in 0..key.repeats {
-                        let Some(mut candidate) = completion
-                            .take()
-                            .or_else(|| Completion::new(&line, cursor, shell, &self.history))
+                        if wait_for_completion_edit {
+                            break;
+                        }
+                        let Some(candidate) = Completion::new(&line, cursor, shell, &self.history)
                         else {
                             break;
                         };
-                        if candidate.advance(&mut line, &mut cursor) {
-                            completion = Some(candidate);
-                        }
+                        wait_for_completion_edit = candidate.apply(&mut line, &mut cursor);
                     }
                 }
                 0x26 if history_pos > 0 => {

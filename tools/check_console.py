@@ -80,11 +80,12 @@ def check(root, exe, probe_source):
             expect("arrow", b"abc\n", "echo ac\x1b[Db\x1b[C > arrow\r")
             expect("history", b"again\n", "echo again >> history\r")
             expect("history", b"again\nagain\n", "\x1b[A\r")
-            # Recall the older of two matches, edit the result, and submit it.
-            send("echo pick-old\recho pick-new\r")
-            expect("picked", b"pick-old-edited\n", "echo pick-\t\t-edited > picked\r")
+            # Multiple history matches only extend to their shared prefix.
+            send("echo pick-local\recho pick-logs\r")
+            expect("history-prefix", b"pick-lo\n", "echo pick-\t\t > history-prefix\r")
+            expect("picked", b"pick-local-edited\n", "echo pick-\t\tc\t-edited > picked\r")
             # Up/Down should restore a draft even after Tab recalled a line.
-            expect("draft", b"pick-new\n", "echo pick-n\t\x1b[A\x1b[B > draft\r")
+            expect("draft", b"pick-logs\n", "echo pick-log\t\x1b[A\x1b[B > draft\r")
             # Search backwards by non-consecutive characters, ignoring case.
             expect("search-run", b"older\n", "echo older >> search-run\r")
             expect("search-run", b"older\nnewer\n", "echo newer >> search-run\r")
@@ -97,6 +98,11 @@ def check(root, exe, probe_source):
             expect("search-cancel", b"abc\n",
                    f"echo ac\x1b[D\x12zzzz-no-match\r{esc}b\x1b[C > search-cancel\r")
             expect("search-interrupt", b"ok\n", "echo wrong > stale\x12ecs\x03echo ok > search-interrupt\r")
+            # Repeated Tab must not jump to a full path until the user narrows it down.
+            (root / "apple-one").touch()
+            (root / "apple-two").touch()
+            expect("path-prefix", b"apple-\n", "echo ap\t\t > path-prefix\r")
+            expect("path-picked", b"apple-two\n", "echo ap\t\tt\t > path-picked\r")
             # A single directory completion still allows the next Tab to descend.
             (root / "nested").mkdir()
             (root / "nested" / "leaf").touch()

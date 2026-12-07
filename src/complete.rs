@@ -1,9 +1,4 @@
-use std::{
-    collections::{BTreeMap, HashSet},
-    fs,
-    os::windows::fs::MetadataExt,
-    path::Path,
-};
+use std::{collections::BTreeMap, fs, os::windows::fs::MetadataExt, path::Path};
 
 use crate::{
     batch,
@@ -105,13 +100,13 @@ fn target(line: &str, cursor: usize, shell: &Shell) -> Option<Target> {
     })
 }
 
+fn needs_quote(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '$' | '#' | '\'' | '"' | '<' | '>' | '|' | '&' | ';')
+}
+
 fn quote_word(word: &str) -> String {
     // Adjacent quoted pieces form one word; a double-quoted apostrophe is literal.
-    if word.starts_with('~')
-        || word.chars().any(|ch| {
-            ch.is_whitespace() || matches!(ch, '$' | '#' | '\'' | '"' | '<' | '>' | '|' | '&' | ';')
-        })
-    {
+    if word.starts_with('~') || word.chars().any(needs_quote) {
         format!("'{}'", word.replace('\'', "'\"'\"'"))
     } else {
         word.into()
@@ -154,51 +149,127 @@ fn is_command_file(entry: &fs::DirEntry) -> bool {
     }
 }
 
-fn history_variants(
-    line: &str,
-    history: &[String],
-    words: &[(String, usize)],
-) -> Vec<(String, usize)> {
-    let mut seen: HashSet<&str> = words.iter().map(|(word, _)| word.as_str()).collect();
-    history
-        .iter()
-        .rev()
-        .filter(|entry| entry.len() > line.len() && entry.starts_with(line))
-        .filter(|entry| seen.insert(entry.as_str()))
-        .map(|entry| (entry.clone(), entry.len()))
-        .collect()
+fn common_prefix<'a>(left: &'a str, right: &str) -> &'a str {
+    let len = left
+        .chars()
+        .zip(right.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(ch, _)| ch.len_utf8())
+        .sum();
+    &left[..len]
+}
+
+fn replace_word(line: &str, target: &Target, name: &str, append_space: bool) -> (String, usize) {
+    let suffix = &line[target.end..];
+    let mut new = format!("{}{}", &line[..target.start], quote_word(name));
+    if append_space && (suffix.is_empty() || suffix.starts_with(['|', '&', ';', '<', '>'])) {
+        new.push(' ');
+    }
+    let cursor = new.len();
+    new.push_str(suffix);
+    (new, cursor)
 }
 
 pub struct Completion {
-    variants: Vec<(String, usize)>,
-    next: usize,
-    cycle: bool,
+    replacement: Option<(String, usize)>,
+    wait_for_edit: bool,
 }
 
 impl Completion {
     pub fn new(line: &str, cursor: usize, shell: &Shell, history: &[String]) -> Option<Self> {
-        let mut variants = Self::word_variants(line, cursor, shell);
-        let only_history = variants.is_empty();
-        if cursor == line.len() && !history.is_empty() && !line.trim().is_empty() {
-            variants.extend(history_variants(line, history, &variants));
+        let target = target(line, cursor, shell);
+        let words = target
+            .as_ref()
+            .map_or_else(BTreeMap::new, |target| Self::word_candidates(target, shell));
+        if cursor == line.len() && !line.trim().is_empty() {
+            let mut recalled = history
+                .iter()
+                .filter(|entry| entry.len() > line.len() && entry.starts_with(line));
+            if let Some(first) = recalled.next() {
+                // History preserves exact spelling, quoting and whitespace.
+                let mut common = first.as_str();
+                let mut distinct = false;
+                for entry in recalled {
+                    distinct |= entry != first;
+                    common = common_prefix(common, entry);
+                }
+                if let Some(target) = &target {
+                    for (name, is_dir) in words.values() {
+                        let (word, _) = replace_word(line, target, name, !is_dir);
+                        distinct |= word != *first;
+                        let rendered = common_prefix(common, &word);
+                        // A later special character may quote the entire word,
+                        // but shouldn't hide a shared unquoted stem.
+                        let mut end = rendered.len();
+                        if !name.starts_with('~')
+                            && let Some(tail) = common.get(target.start..)
+                        {
+                            let plain = common_prefix(tail, name);
+                            end = end
+                                .max(target.start + plain.find(needs_quote).unwrap_or(plain.len()));
+                        }
+                        common = &common[..end];
+                        if common.len() <= line.len() {
+                            break;
+                        }
+                    }
+                }
+                return Some(Self {
+                    replacement: (common.len() > line.len()).then(|| (common.into(), common.len())),
+                    // Another Tab may continue only if this is also the
+                    // sole word result (identical history lines don't count).
+                    wait_for_edit: words.is_empty() || distinct,
+                });
+            }
         }
-        if variants.is_empty() {
-            return None;
+
+        let target = target?;
+        let (first_key, (name, is_dir)) = words.first_key_value()?;
+        if words.len() == 1 {
+            return Some(Self {
+                replacement: Some(replace_word(line, &target, name, !is_dir)),
+                wait_for_edit: false,
+            });
         }
-        // A lone word completion can continue into a directory or the next word.
-        // A recalled line is complete: another Tab should leave it intact.
-        let cycle = only_history || variants.len() > 1;
+
+        // The first and last sorted keys bound the prefix shared by all words.
+        // Map it back to the original spelling without splitting a character
+        // whose uppercase mapping spans more than one code point.
+        let last_key = words.last_key_value().unwrap().0;
+        let mut remaining = common_prefix(first_key, last_key).len();
+        let end = name
+            .find(|ch: char| {
+                let n = ch.to_uppercase().map(char::len_utf8).sum();
+                let Some(rest) = remaining.checked_sub(n) else {
+                    return true;
+                };
+                remaining = rest;
+                false
+            })
+            .unwrap_or(name.len());
+        let common = &name[..end];
+        let comparable = if target.command && !explicit_path(&target.prefix) {
+            common.strip_prefix(".\\").unwrap_or(common)
+        } else {
+            common
+        };
+        let comparable = comparable.to_uppercase();
+        let typed = target.prefix.to_uppercase();
+        let replacement =
+            (comparable.len() > typed.len() && comparable.starts_with(&typed)).then(|| {
+                let (new, mut cursor) = replace_word(line, &target, common, false);
+                if new[..cursor].ends_with('\'') {
+                    cursor -= 1; // Keep typing inside a quoted partial path.
+                }
+                (new, cursor)
+            });
         Some(Self {
-            variants,
-            next: 0,
-            cycle,
+            replacement,
+            wait_for_edit: true,
         })
     }
 
-    fn word_variants(line: &str, cursor: usize, shell: &Shell) -> Vec<(String, usize)> {
-        let Some(target) = target(line, cursor, shell) else {
-            return Vec::new();
-        };
+    fn word_candidates(target: &Target, shell: &Shell) -> BTreeMap<String, (String, bool)> {
         let prefix = &target.prefix;
         let mut candidates = BTreeMap::new();
         let bare_command = target.command && !explicit_path(prefix);
@@ -269,27 +340,15 @@ impl Completion {
                 add(&mut candidates, candidate, is_dir);
             }
         }
-        let suffix = &line[target.end..];
         candidates
-            .into_values()
-            .map(|(name, is_dir)| {
-                let mut new = format!("{}{}", &line[..target.start], quote_word(&name));
-                if !is_dir && (suffix.is_empty() || suffix.starts_with(['|', '&', ';', '<', '>'])) {
-                    new.push(' ');
-                }
-                let cursor = new.len();
-                new.push_str(suffix);
-                (new, cursor)
-            })
-            .collect()
     }
 
-    pub fn advance(&mut self, line: &mut String, cursor: &mut usize) -> bool {
-        let (value, pos) = &self.variants[self.next];
-        line.clone_from(value);
-        *cursor = *pos;
-        self.next = (self.next + 1) % self.variants.len();
-        self.cycle
+    pub fn apply(self, line: &mut String, cursor: &mut usize) -> bool {
+        if let Some((new, pos)) = self.replacement {
+            *line = new;
+            *cursor = pos;
+        }
+        self.wait_for_edit
     }
 }
 
@@ -321,24 +380,32 @@ mod tests {
     }
 
     fn candidates(line: &str, shell: &Shell) -> Vec<String> {
-        Completion::new(line, line.len(), shell, &[])
-            .into_iter()
-            .flat_map(|completion| completion.variants.into_iter().map(|(s, _)| s))
+        let target = target(line, line.len(), shell).unwrap();
+        Completion::word_candidates(&target, shell)
+            .into_values()
+            .map(|(name, is_dir)| replace_word(line, &target, &name, !is_dir).0)
             .collect()
+    }
+
+    fn apply(
+        line: &str,
+        mut cursor: usize,
+        shell: &Shell,
+        history: &[String],
+    ) -> (String, usize, bool) {
+        let completion = Completion::new(line, cursor, shell, history).unwrap();
+        let mut result = line.to_owned();
+        let wait = completion.apply(&mut result, &mut cursor);
+        (result, cursor, wait)
     }
 
     #[test]
     fn every_builtin_is_offered_without_external_tools() {
         let mut shell = Shell::new().unwrap();
         shell.env.insert("PATH".into(), String::new());
-        let all = Completion::new("", 0, &shell, &[]).unwrap();
+        let all = candidates("", &shell);
         for name in BUILTINS {
-            assert!(
-                all.variants
-                    .iter()
-                    .any(|(word, _)| word == &format!("{name} ")),
-                "{name}"
-            );
+            assert!(all.contains(&format!("{name} ")), "{name}");
         }
     }
 
@@ -364,42 +431,96 @@ mod tests {
     }
 
     #[test]
-    fn cycles_word_then_distinct_history_lines_newest_first() {
+    fn extends_only_the_shared_part_of_command_names() {
+        let dir = Temp::new();
         let mut shell = Shell::new().unwrap();
-        shell.env.insert("PATH".into(), String::new());
-        shell.cwd = std::env::current_exe().unwrap(); // no filesystem candidates
-        let history = [
-            "echo latest",
-            "echo older",
-            "echo middle",
-            "echo ",
-            "ech",
-            "Echo other",
-            "echo latest",
-        ]
-        .map(String::from);
-        let mut line = String::from("ech");
-        let mut cursor = line.len();
-        let mut completion = Completion::new(&line, cursor, &shell, &history).unwrap();
-        for expected in ["echo ", "echo latest", "echo middle", "echo older", "echo "] {
-            assert!(completion.advance(&mut line, &mut cursor));
-            assert_eq!(line, expected);
-            assert_eq!(cursor, line.len());
+        shell.cwd.clone_from(&dir.0);
+        shell.env.remove("PATH");
+        for name in ["deploy-local", "Deploy-logs"] {
+            shell
+                .aliases
+                .insert(name.into(), ("pwd".into(), alias_words("pwd").unwrap()));
         }
+        let (line, cursor, wait) = apply("de", 2, &shell, &[]);
+        assert_eq!((line.as_str(), cursor, wait), ("deploy-lo", 9, true));
+        for input in ["deploy-lo", "deploy-LO"] {
+            assert_eq!(
+                apply(input, input.len(), &shell, &[]),
+                (input.into(), input.len(), true)
+            );
+        }
+        assert_eq!(
+            apply("deploy-loc", 10, &shell, &[]),
+            ("deploy-local ".into(), 13, false)
+        );
     }
 
     #[test]
-    fn recalls_verbatim_text_even_without_a_word_target() {
+    fn extends_a_quoted_path_without_consuming_the_next_token() {
+        let dir = Temp::new();
+        fs::create_dir(dir.0.join("日本 語-a")).unwrap();
+        fs::write(dir.0.join("日本 語-b"), "").unwrap();
+        let mut shell = Shell::new().unwrap();
+        shell.cwd.clone_from(&dir.0);
+        let input = r#"echo "日本old" | pwd"#;
+        let (mut line, mut cursor, wait) = apply(input, "echo \"日本".len(), &shell, &[]);
+        assert!(wait);
+        assert_eq!(line, "echo '日本 語-' | pwd");
+        assert_eq!(&line[cursor..], "' | pwd");
+        line.insert(cursor, 'a');
+        cursor += 1;
+        let (line, cursor, wait) = apply(&line, cursor, &shell, &[]);
+        assert!(!wait);
+        assert_eq!(line, r"echo '日本 語-a\' | pwd");
+        assert_eq!(&line[cursor..], " | pwd");
+    }
+
+    #[test]
+    fn extends_only_the_shared_part_of_word_and_history() {
+        let dir = Temp::new();
+        let mut shell = Shell::new().unwrap();
+        shell.cwd.clone_from(&dir.0);
+        shell.env.remove("PATH");
+        let history =
+            ["echo ", "echo ", "echo older", "echo latest", "echo latest"].map(String::from);
+        assert_eq!(apply("ech", 3, &shell, &history), ("echo ".into(), 5, true));
+        assert_eq!(
+            apply("ech", 3, &shell, &history[..2]),
+            ("echo ".into(), 5, false)
+        );
+        let history = ["echoed something".into()];
+        assert_eq!(apply("ech", 3, &shell, &history), ("echo".into(), 4, true));
+    }
+
+    #[test]
+    fn quoted_path_and_unquoted_history_can_share_an_unquoted_stem() {
+        let dir = Temp::new();
+        fs::write(dir.0.join("report notes.txt"), "").unwrap();
+        let mut shell = Shell::new().unwrap();
+        shell.cwd.clone_from(&dir.0);
+        let history = ["cat report-old.txt".into()];
+        assert_eq!(
+            apply("cat re", 6, &shell, &history),
+            ("cat report".into(), 10, true)
+        );
+    }
+
+    #[test]
+    fn completes_matching_history_verbatim_even_without_a_word_target() {
         let shell = Shell::new().unwrap();
-        let history = [String::from(r#"echo "日 本\"  # 作業\"#)];
-        let mut line = String::from(r#"echo "日 本\"  # 作"#);
-        let mut cursor = line.len();
-        let mut completion = Completion::new(&line, cursor, &shell, &history).unwrap();
-        for _ in 0..2 {
-            assert!(completion.advance(&mut line, &mut cursor));
-            assert_eq!(line, history[0]);
-            assert_eq!(cursor, line.len());
-        }
+        let history =
+            [r#"echo "日 本\"  # 作業前\"#, r#"echo "日 本\"  # 作業後\"#].map(String::from);
+        let input = r#"echo "日 本\"  # 作"#;
+        let shared = r#"echo "日 本\"  # 作業"#;
+        assert_eq!(
+            apply(input, input.len(), &shell, &history),
+            (shared.into(), shared.len(), true)
+        );
+        let unique = format!("{shared}前");
+        assert_eq!(
+            apply(&unique, unique.len(), &shell, &history),
+            (history[0].clone(), history[0].len(), true)
+        );
     }
 
     #[test]
@@ -408,12 +529,10 @@ mod tests {
         shell.env.insert("PATH".into(), String::new());
         let history = ["  echo blank", "ech tail plus"].map(String::from);
         for (line, cursor) in [("", 0), ("  ", 2), ("ech tail", 3)] {
-            let variants = |history: &[String]| {
-                Completion::new(line, cursor, &shell, history)
-                    .unwrap()
-                    .variants
-            };
-            assert_eq!(variants(&history), variants(&[]));
+            assert_eq!(
+                apply(line, cursor, &shell, &history),
+                apply(line, cursor, &shell, &[])
+            );
         }
     }
 
@@ -429,9 +548,8 @@ mod tests {
             "echo preexisting | pwd",
         ] {
             let cursor = line.find("pre").unwrap() + "pre".len();
-            let mut completion = Completion::new(line, cursor, &shell, &[]).unwrap();
-            let (mut result, mut cursor) = (String::new(), cursor);
-            assert!(!completion.advance(&mut result, &mut cursor));
+            let (result, cursor, wait) = apply(line, cursor, &shell, &[]);
+            assert!(!wait);
             assert_eq!(result, "echo 'prefix with spaces' | pwd");
             assert_eq!(&result[cursor..], " | pwd");
         }
