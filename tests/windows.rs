@@ -923,6 +923,152 @@ fn tilde_and_default_cd_use_home_or_userprofile() {
 }
 
 #[test]
+fn functions_from_source_use_the_callers_state_and_streams() {
+    let f = Fixture::new();
+    fs::write(
+        f.root().join("functions.wz"),
+        "go() {\r\n    echo $MARK\r\n    cd \"空白 日本語\\\"\r\n}\r\nstop() { exit 19; }\r\n",
+    )
+    .unwrap();
+    let output = f.run(
+        "export MARK=definition; source functions.wz; which go; export MARK=call; go | probe copy; pwd; go > message && pwd; stop | probe copy; echo still-here",
+    );
+    assert!(output.status.success(), "{output:?}");
+    let lines: Vec<_> = text(&output.stdout).lines().collect();
+    assert_eq!(lines.len(), 5);
+    assert_eq!(lines[..2], ["go: function", "call"]);
+    assert_eq!(Path::new(lines[2]), f.root());
+    assert_eq!(Path::new(lines[3]), f.root().join("空白 日本語"));
+    assert_eq!(lines[4], "still-here");
+    assert_eq!(fs::read(f.root().join("message")).unwrap(), b"call\n");
+    assert_eq!(
+        f.run("source functions.wz; stop; echo skipped")
+            .status
+            .code(),
+        Some(19)
+    );
+}
+
+#[test]
+fn command_substitution_captures_output_without_splitting_reparsing_or_leaking_state() {
+    let f = Fixture::new();
+    fs::write(f.root().join("selection"), "空白 日本語\\\r\n\n").unwrap();
+    let output = f.run(
+        r#"export MARK=outer; probe argv "prefix $(echo "$(echo 'a ) b | $MARK ;')") " '$(echo literal)' "$(cd bin; export MARK=inner; pwd)"; probe env MARK; cd "$(cat selection | probe copy)"; pwd"#,
+    );
+    assert!(output.status.success(), "{output:?}");
+    let lines: Vec<_> = text(&output.stdout).lines().collect();
+    assert_eq!(lines.len(), 6);
+    assert_eq!(Path::new(lines[0]), f.root());
+    assert_eq!(
+        lines[1..3],
+        ["[prefix a ) b | $MARK ; ]", "[$(echo literal)]"]
+    );
+    assert_eq!(lines[3], format!("[{}]", f.root().join("bin").display()));
+    assert_eq!(lines[4], "outer");
+    assert_eq!(Path::new(lines[5]), f.root().join("空白 日本語"));
+}
+
+#[test]
+fn failed_selector_does_not_execute_cd_even_if_it_prints_a_valid_path() {
+    let f = Fixture::new();
+    let output = f.run("pick() { cd \"$(echo '空白 日本語'; probe exit 130)\"; }\npick || pwd");
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(Path::new(text(&output.stdout).trim_end()), f.root());
+    assert_eq!(f.run("echo $(probe exit 37)").status.code(), Some(37));
+}
+
+#[test]
+fn failing_substitutions_do_not_open_any_enclosing_redirects() {
+    let f = Fixture::new();
+    let existing = f.root().join("existing");
+    fs::write(&existing, b"keep this\n").unwrap();
+    for cmd in [
+        r#"echo "$(exit 7)" > existing 2> new-file"#,
+        r#"echo skipped > existing > "$(exit 7)""#,
+        r#"alias pick='echo "$(exit 7)"'; pick > existing"#,
+        r#"echo input | echo "$(exit 7)" > existing"#,
+    ] {
+        let output = f.run(cmd);
+        assert_eq!(output.status.code(), Some(7), "{cmd}: {output:?}");
+        assert!(output.stdout.is_empty(), "{cmd}: {output:?}");
+        assert_eq!(fs::read(&existing).unwrap(), b"keep this\n", "{cmd}");
+        assert!(!f.root().join("new-file").exists(), "{cmd}");
+    }
+    // Successful substitutions also run before opening the outer output.
+    let output = f.run(r#"echo "$(cat existing)" > existing"#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(existing).unwrap(), b"keep this\n");
+}
+
+#[test]
+fn substitutions_in_pipeline_stages_do_not_delay_downstream_launch() {
+    for (cmd, target) in [
+        (
+            r#"echo "$(echo called >> calls; probe await-file ready selected)" | source receive.wz"#,
+            "received",
+        ),
+        (
+            r#"echo selected > "$(echo called >> calls; probe await-file ready redirected)" | source receive.wz"#,
+            "redirected",
+        ),
+        (
+            r#"alias pick='echo "$(echo called >> calls; probe await-file ready selected)"'; export NAME=pick; $NAME | source receive.wz"#,
+            "received",
+        ),
+    ] {
+        let f = Fixture::new();
+        fs::write(f.root().join("receive.wz"), "touch ready\ncat > received\n").unwrap();
+        let output = f.run(cmd);
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{cmd}: {output:?}"
+        );
+        assert_eq!(
+            fs::read(f.root().join(target)).unwrap(),
+            b"selected\n",
+            "{cmd}"
+        );
+        assert_eq!(
+            fs::read(f.root().join("calls")).unwrap(),
+            b"called\n",
+            "{cmd}"
+        );
+    }
+}
+
+#[test]
+fn substitution_drains_large_output_and_preserves_inner_newlines_and_trailing_spaces() {
+    let f = Fixture::new();
+    let large = format!("{}\r\nnext  \r\n\n", "x".repeat(128 * 1024));
+    fs::write(f.root().join("large"), large.as_bytes()).unwrap();
+    let output = f.run(r#"echo "$(cat large; echo diag > NUL)""#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        format!("{}\r\nnext  \n", "x".repeat(128 * 1024)).as_bytes()
+    );
+    let invalid = f.run("echo $(probe emit)");
+    assert_eq!(invalid.status.code(), Some(1));
+    assert!(invalid.stdout.is_empty());
+}
+
+#[test]
+fn malformed_definitions_do_not_execute_and_recursive_calls_are_bounded() {
+    let f = Fixture::new();
+    let output = f.run("bad() {\necho never\n");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(text(&output.stderr).contains("unclosed function definition"));
+    let output = f.run("loop() { loop; }\nloop");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("evaluation nesting limit"));
+    assert_eq!(f.run("bindkey 'Ctrl+]' undefined").status.code(), Some(1));
+    assert_eq!(f.run("bindkey Ctrl+R undefined").status.code(), Some(2));
+}
+
+#[test]
 fn source_uses_shell_cwd_and_keeps_state_and_last_status() {
     let f = Fixture::new();
     let dir = f.root().join("空白 日本語");

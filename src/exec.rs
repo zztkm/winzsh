@@ -13,21 +13,22 @@ use std::{
 use crate::{
     VERSION_LINE, console, run_file,
     state::Shell,
-    syntax::{self, Command, Condition, Redirect, Word},
+    syntax::{self, Command, Condition, Program, Redirect, Word, input::Item},
 };
 
 mod dirs;
 mod files;
 mod filters;
+mod functions;
 
 pub(crate) fn is_filter(name: &str) -> bool {
     matches!(name, "cat" | "head" | "tail")
 }
 
 pub const BUILTINS: &[&str] = &[
-    "alias", "cat", "cd", "clear", "cp", "dirs", "echo", "exit", "export", "head", "ls", "mkdir",
-    "mv", "popd", "pushd", "pwd", "rm", "rmdir", "source", "tail", "touch", "unalias", "unset",
-    "version", "which",
+    "alias", "bindkey", "cat", "cd", "clear", "cp", "dirs", "echo", "exit", "export", "head", "ls",
+    "mkdir", "mv", "popd", "pushd", "pwd", "rm", "rmdir", "source", "tail", "touch", "unalias",
+    "unset", "version", "which",
 ];
 
 // The command reader owns stdin in stdin-script mode. That default must
@@ -53,7 +54,7 @@ impl Input {
         }
     }
 
-    fn for_source(&self) -> Self {
+    fn for_compound(&self) -> Self {
         match self {
             Self::File { file, .. } => Self::File {
                 file: file.clone(),
@@ -122,6 +123,14 @@ impl Streams {
         }
     }
 
+    fn for_compound(&self) -> Self {
+        Self {
+            // A compound command can share its input with multiple children.
+            input: self.input.for_compound(),
+            ..self.clone()
+        }
+    }
+
     fn writer<'a>(file: &'a Option<Arc<File>>, default: impl Write + 'a) -> Box<dyn Write + 'a> {
         match file.as_deref() {
             Some(f) => Box::new(f),
@@ -151,10 +160,17 @@ impl Streams {
 
 enum Running {
     Child(Child),
-    Builtin(JoinHandle<i32>),
+    Worker(JoinHandle<i32>),
     Done(i32),
 }
 impl Running {
+    fn worker(run: impl FnOnce() -> i32 + Send + 'static) -> Self {
+        match thread::Builder::new().spawn(run) {
+            Ok(handle) => Self::Worker(handle),
+            Err(e) => Self::Done(report(&mut io::stderr(), "pipeline worker", e, 1)),
+        }
+    }
+
     fn wait(self, err: &mut dyn Write) -> i32 {
         match self {
             Self::Child(mut child) => match child.wait() {
@@ -168,7 +184,7 @@ impl Running {
                 }
                 Err(e) => report(err, "wait", e, 1),
             },
-            Self::Builtin(handle) => handle.join().unwrap_or(1),
+            Self::Worker(handle) => handle.join().unwrap_or(1),
             Self::Done(code) => code,
         }
     }
@@ -207,22 +223,83 @@ fn output_file(path: &Path, append: bool) -> io::Result<File> {
         .open(path)
 }
 
+enum ExpansionError {
+    Deferred,
+    Substitution(i32),
+}
+
+struct Expanded {
+    // Alias cycles are still reported after redirects, like command lookup errors.
+    args: Option<Vec<String>>,
+    redirects: Vec<(Redirect, String)>,
+}
+
 impl Shell {
-    fn arguments(&self, words: &[Word]) -> Result<Vec<String>, &'static str> {
-        let mut args: Vec<_> = words.iter().map(|w| self.expand(w)).collect();
+    fn expand_command(
+        &self,
+        command: &Command,
+        streams: &Streams,
+        defer_substitutions: bool,
+    ) -> Result<Expanded, ExpansionError> {
+        let expand = |word: &Word| {
+            word.expand_with(
+                self.home(),
+                |key| self.get(key).to_owned(),
+                |program| {
+                    if defer_substitutions {
+                        Err(ExpansionError::Deferred)
+                    } else {
+                        self.substitute(program, streams)
+                            .map_err(ExpansionError::Substitution)
+                    }
+                },
+            )
+        };
+        // Resolve every operand before opening any redirect. A later failed
+        // substitution must not create or truncate an earlier output file.
+        let redirects = command
+            .redirects
+            .iter()
+            .map(|(op, word)| Ok((*op, expand(word)?)))
+            .collect::<Result<_, _>>()?;
+        let expand_words = |words: &[Word]| words.iter().map(expand).collect::<Result<Vec<_>, _>>();
+        let mut args = expand_words(&command.words)?;
         let mut seen = BTreeSet::new();
         while let Some((_, words)) = self.aliases.get(&args[0]) {
             if !seen.insert(args[0].clone()) {
-                return Err("alias cycle");
+                return Ok(Expanded {
+                    args: None,
+                    redirects,
+                });
             }
-            args.splice(..1, words.iter().map(|w| self.expand(w)));
+            args.splice(..1, expand_words(words)?);
         }
-        Ok(args)
+        Ok(Expanded {
+            args: Some(args),
+            redirects,
+        })
     }
 
-    fn start(&mut self, command: Command, mut streams: Streams, isolated: bool) -> Running {
-        for (op, word) in command.redirects {
-            let path = self.path(self.expand(&word));
+    fn start(&mut self, command: &Command, mut streams: Streams, isolated: bool) -> Running {
+        let expanded = match self.expand_command(command, &streams, isolated) {
+            Ok(expanded) => expanded,
+            Err(ExpansionError::Substitution(status)) => return Running::Done(status),
+            Err(ExpansionError::Deferred) => {
+                // The first pass did not execute any substitutions or open
+                // files. Run this stage independently so downstream stages
+                // can start while a substitution is waiting for input or I/O.
+                let mut shell = self.clone();
+                let command = command.clone();
+                let error = streams.error.clone();
+                return Running::worker(move || {
+                    shell
+                        .start(&command, streams, false)
+                        .wait(&mut Streams::writer(&error, io::stderr()))
+                });
+            }
+        };
+        for (op, value) in expanded.redirects {
+            let path = self.path(value);
             let result = match op {
                 Redirect::Input => File::open(&path).map(|f| streams.input = Input::for_stage(f)),
                 Redirect::Output { append } => {
@@ -237,9 +314,8 @@ impl Shell {
             }
         }
 
-        let args = match self.arguments(&command.words) {
-            Ok(args) => args,
-            Err(e) => return Running::Done(report(&mut streams.stderr(), "alias", e, 1)),
+        let Some(args) = expanded.args else {
+            return Running::Done(report(&mut streams.stderr(), "alias", "alias cycle", 1));
         };
         let name = &args[0];
         if streams.foreground_filters && is_filter(name) {
@@ -258,15 +334,27 @@ impl Shell {
                 Err(e) => Running::Done(report(&mut streams.stderr(), name, e, 126)),
             };
         }
-        if BUILTINS.contains(&name.as_str()) {
+        let is_builtin = BUILTINS.contains(&name.as_str());
+        if is_builtin || self.functions.contains_key(name) {
+            let invoke = move |shell: &mut Shell| {
+                if is_builtin {
+                    shell.builtin(&args, &streams)
+                } else if args.len() != 1 {
+                    report(
+                        &mut streams.stderr(),
+                        &args[0],
+                        "function takes no arguments",
+                        2,
+                    )
+                } else {
+                    shell.call_function(&args[0], &streams)
+                }
+            };
             if isolated {
                 let mut shell = self.clone();
-                return match thread::Builder::new().spawn(move || shell.builtin(&args, &streams)) {
-                    Ok(handle) => Running::Builtin(handle),
-                    Err(e) => Running::Done(report(&mut io::stderr(), "pipeline worker", e, 1)),
-                };
+                return Running::worker(move || invoke(&mut shell));
             }
-            return Running::Done(self.builtin(&args, &streams));
+            return Running::Done(invoke(self));
         }
 
         let Some(path) = self.resolve(name) else {
@@ -286,7 +374,7 @@ impl Shell {
         }
     }
 
-    fn pipeline(&mut self, pipeline: Vec<Command>, streams: &Streams) -> io::Result<i32> {
+    fn pipeline(&mut self, pipeline: &[Command], streams: &Streams) -> io::Result<i32> {
         let isolated = pipeline.len() > 1;
         let mut pipes = (1..pipeline.len())
             .map(|_| io::pipe())
@@ -312,26 +400,37 @@ impl Shell {
         Ok(status)
     }
 
-    // Blank and comment-only lines do not supply a script exit status.
-    pub fn run_line(
+    // Blank, comment-only and unfinished lines do not supply a script exit status.
+    pub fn run_item(
         &mut self,
-        line: &str,
+        item: syntax::SyntaxResult<Item>,
         streams: &Streams,
         location: Option<fmt::Arguments<'_>>,
     ) -> Option<i32> {
-        let program = match syntax::parse(line) {
-            Ok(program) => program,
-            Err(e) => {
-                let label = location.map(|at| format!("{at}: syntax"));
-                self.status = report(
-                    &mut streams.stderr(),
-                    label.as_deref().unwrap_or("syntax"),
-                    e,
-                    2,
-                );
-                return Some(self.status);
+        let error = match item {
+            Ok(Item::Pending) => return None,
+            Ok(Item::Program(program)) => return self.run_program(&program, streams),
+            Ok(Item::Function(name, _)) if BUILTINS.contains(&name.as_str()) => {
+                "a function cannot replace a builtin"
             }
+            Ok(Item::Function(name, program)) => {
+                self.functions.insert(name, Arc::new(program));
+                self.status = 0;
+                return Some(0);
+            }
+            Err(e) => e,
         };
+        let label = location.map(|at| format!("{at}: syntax"));
+        self.status = report(
+            &mut streams.stderr(),
+            label.as_deref().unwrap_or("syntax"),
+            error,
+            2,
+        );
+        Some(self.status)
+    }
+
+    fn run_program(&mut self, program: &Program, streams: &Streams) -> Option<i32> {
         if program.is_empty() {
             return None;
         }
@@ -425,12 +524,7 @@ impl Shell {
                     return Ok(report(err, name, "source nesting limit exceeded", 1));
                 }
                 let path = self.path(path);
-                let inner = Streams {
-                    // Multiple commands (including external children) may read
-                    // this input in order, even in a single pipeline stage.
-                    input: streams.input.for_source(),
-                    ..streams.clone()
-                };
+                let inner = streams.for_compound();
                 self.source_depth += 1;
                 let result = run_file(self, &path, &inner);
                 self.source_depth -= 1;
@@ -438,6 +532,23 @@ impl Shell {
                     Ok(()) => self.status,
                     Err(e) => report(err, name, e, 1),
                 });
+            }
+            "bindkey" => {
+                let [key, function] = args else {
+                    return Ok(report(err, name, "usage: bindkey KEY FUNCTION", 2));
+                };
+                let Some(key) = console::binding_key(key) else {
+                    return Ok(report(err, name, "unsupported or reserved key", 2));
+                };
+                if !self.functions.contains_key(function) {
+                    return Ok(report(
+                        err,
+                        name,
+                        format_args!("{function}: function not defined"),
+                        1,
+                    ));
+                }
+                self.bindings.insert(key, function.clone());
             }
             "version" => {
                 if !args.is_empty() {
@@ -492,6 +603,8 @@ impl Shell {
                         writeln!(out, "{arg}: alias for {value}")?;
                     } else if BUILTINS.contains(&arg.as_str()) {
                         writeln!(out, "{arg}: builtin")?;
+                    } else if self.functions.contains_key(arg) {
+                        writeln!(out, "{arg}: function")?;
                     } else if let Some(path) = self.resolve(arg) {
                         writeln!(out, "{}", path.display())?;
                     } else {

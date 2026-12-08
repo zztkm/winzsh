@@ -40,6 +40,21 @@ export EDITOR=notepad.exe
 
 winzsh reads the startup file only if `USERPROFILE` is an absolute path. It does not fall back to a `.winzshrc` in the working directory. To start without loading your settings, use `winzsh --no-rc`.
 
+## Bind a key to a function
+
+With `ghq` and `fzf` on `PATH`, add this to `.winzshrc` to jump to one of your local repositories with Ctrl+]:
+
+```text
+pick_repo() {
+    cd "$(ghq list --full-path | fzf --no-multi)"
+}
+bindkey 'Ctrl+]' pick_repo
+```
+
+Start a new session or run `source "$USERPROFILE\.winzshrc"` to load the settings. Press Ctrl+] to open the picker, then Enter to move to the selected directory in winzsh. Esc cancels without changing directories. `--full-path` works with multiple ghq roots, and `cd` receives the selection as a single argument even when it contains spaces. You can also run `pick_repo` at the prompt.
+
+`bindkey` takes `Ctrl+]` or an available Ctrl+letter shortcut and the name of a function already defined. The function runs in the current shell. When it returns, winzsh restores the line and cursor you were editing, and the shortcut itself doesn't add a history entry.
+
 ## Customize the prompt
 
 The default prompt shows the working directory. Your home directory (the nonempty value of `$HOME`, or `%USERPROFILE%` otherwise) appears as `~` in the prompt, but `pwd` still prints the full path.

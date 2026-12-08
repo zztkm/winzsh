@@ -4,7 +4,7 @@ use std::{
     os::windows::fs::OpenOptionsExt,
     process::{Command, Stdio},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 // Hold an exclusive file (and the inherited stdout handle) so tests can
@@ -80,6 +80,20 @@ fn main() {
             for _ in 0..1024 {
                 output.write_all(&bytes).unwrap();
             }
+        }
+        Some("await-file") => {
+            let path = args.next().unwrap();
+            let value = args.next().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !std::path::Path::new(&path).is_file() {
+                assert!(
+                    Instant::now() < deadline,
+                    "downstream did not create {}",
+                    path
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+            println!("{value}");
         }
         Some("wait") => {
             println!("child-ready");

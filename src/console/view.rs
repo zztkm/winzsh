@@ -182,7 +182,7 @@ impl<'a> InputView<'a> {
         })
     }
 
-    pub fn finish(&mut self, line: &str, suffix: &str) -> io::Result<()> {
+    pub fn clear(&mut self) -> io::Result<()> {
         let screen = self.screen;
         let info = screen.info()?;
         let footprint = self.footprint(&info)?;
@@ -193,7 +193,12 @@ impl<'a> InputView<'a> {
         screen.position(Coord {
             x: info.window.left,
             y: top,
-        })?;
+        })
+    }
+
+    pub fn finish(&mut self, line: &str, suffix: &str) -> io::Result<()> {
+        self.clear()?;
+        let screen = self.screen;
         // Echo the full command once, including portions above/below the view.
         let _mode = ModeGuard::change(screen.0, |mode| {
             (mode | PROCESSED_OUTPUT | WRAP_AT_EOL_OUTPUT) & !DISABLE_NEWLINE_AUTO_RETURN

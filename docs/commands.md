@@ -48,6 +48,7 @@ In non-interactive mode, winzsh does not load the startup file or display a prom
 | `unalias [--] NAME...` / `unalias -a` | Removes the specified aliases (or all aliases with `-a`). An undefined name is reported as an error, but the remaining names are still processed. |
 | `export [NAME=VALUE...]` | Lists or sets environment variables. |
 | `unset [--] [NAME...]` | Removes environment variables rather than setting them to empty strings. Names are case-insensitive, and undefined names are ignored. For example, `unset PROMPT_COMMAND` disables the dynamic prompt. |
+| `bindkey KEY FUNCTION` | Binds an available control key to a defined function. See [interactive use](interactive.html). |
 | `source FILE` | Runs a UTF-8 file in the current shell. For example, `source "$USERPROFILE\.winzshrc"` reloads your settings. |
 | `clear` | Clears the visible console and moves the cursor to the upper left. Writes nothing when output goes to a file or pipe. |
 | `version` | Prints the running shell's version as `winzsh <version>`. |
@@ -94,6 +95,19 @@ echo '$LABEL'
 ```
 
 The first `echo` prints `work folder`, and the second prints `$LABEL`. You can also write the variable as `${LABEL}`. Expanded values are not split on whitespace or reparsed as shell syntax.
+
+Use `$(command)` to capture a command's UTF-8 standard output. For example, `echo "Directory: $(pwd)"` passes the entire result as one argument. The inner command runs with a copy of the shell's state and trailing newlines are removed. Substitutions run before the containing command opens any redirection files. If a substitution fails, the containing command does not run and its redirects do not create or truncate files. To redirect the inner command's input or standard error, put the redirect inside `$(...)`. Use single quotes to write a literal `$(...)`.
+
+Put reusable commands in an argumentless function. Place the closing `}` on its own line or after a `;`:
+
+```text
+show_here() {
+    echo "Directory: $(pwd)"
+}
+show_here
+```
+
+The body runs only when called. Changes such as `cd` and `export` stay in the current shell for a standalone invocation, but are isolated inside a pipeline or command substitution.
 
 Script syntax errors include the filename and line number, for example `settings.wz:3: syntax: unclosed quote`. The shell skips that line and continues with the next one. Errors inside `source` refer to the file being read. A read error, such as a line that is not valid UTF-8, stops execution of that input.
 

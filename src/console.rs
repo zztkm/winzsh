@@ -3,6 +3,7 @@ use std::{ffi::c_void, io, mem::MaybeUninit};
 use crate::{
     complete::{Completion, NextTab},
     state::Shell,
+    syntax::input::starts_function,
 };
 
 mod history_search;
@@ -325,14 +326,52 @@ impl Screen {
 
 pub enum Read {
     Line(String),
+    Function(String),
     Interrupted,
     Eof,
+}
+
+fn ctrl_letter(letter: u8) -> Option<u16> {
+    match letter {
+        // Builtin editing keys and terminal encodings of Enter, Tab and Backspace.
+        b'A' | b'C' | b'D' | b'E' | b'H' | b'I' | b'J' | b'M' | b'R' | b'Z' => None,
+        b'A'..=b'Z' => Some(u16::from(letter - b'A' + 1)),
+        _ => None,
+    }
+}
+
+pub fn binding_key(key: &str) -> Option<u16> {
+    let (modifier, key) = key.split_once('+')?;
+    if !modifier.eq_ignore_ascii_case("ctrl") {
+        return None;
+    }
+    match key.as_bytes() {
+        [b']'] => Some(0x1d),
+        [letter] => ctrl_letter(letter.to_ascii_uppercase()),
+        _ => None,
+    }
+}
+
+fn binding_event(key: Key, ctrl: bool) -> Option<u16> {
+    if key.control & ALT_PRESSED != 0 {
+        return None;
+    }
+    // A ConPTY can deliver only the control unit; native Win32 can also
+    // deliver the virtual key with no Unicode unit.
+    match key.unit {
+        0x1d => Some(0x1d),
+        1..=26 => ctrl_letter(key.unit as u8 - 1 + b'A'),
+        0 if ctrl && key.virtual_key == 0xdd => Some(0x1d), // VK_OEM_6
+        0 if ctrl => u8::try_from(key.virtual_key).ok().and_then(ctrl_letter),
+        _ => None,
+    }
 }
 
 pub struct Editor {
     input: Handle,
     screen: Screen,
     history: Vec<String>,
+    resume: Option<(String, usize)>,
     _processed: ModeGuard,
 }
 
@@ -360,6 +399,7 @@ impl Editor {
             input,
             screen,
             history: Vec::new(),
+            resume: None,
             _processed: processed,
         })
     }
@@ -383,8 +423,12 @@ impl Editor {
         }
     }
 
-    pub fn read(&mut self, shell: &Shell) -> io::Result<Read> {
-        let prompt = Prompt::for_shell(shell);
+    pub fn read(&mut self, shell: &Shell, continuing: bool) -> io::Result<Read> {
+        let prompt = if continuing {
+            Prompt::parse("> ", false)
+        } else {
+            Prompt::for_shell(shell)
+        };
         let _editing = ModeGuard::change(self.input, |mode| {
             (mode | WINDOW_INPUT) & !(PROCESSED_INPUT | LINE_INPUT | ECHO_INPUT)
         })?;
@@ -392,8 +436,7 @@ impl Editor {
         if info.cursor.x > info.window.left {
             self.screen.write("\r\n")?;
         }
-        let mut line = String::new();
-        let mut cursor = 0;
+        let (mut line, mut cursor) = self.resume.take().unwrap_or_default();
         let mut history_pos = self.history.len();
         let mut draft = String::new();
         let mut next_tab = NextTab::Complete;
@@ -476,6 +519,14 @@ impl Editor {
                         }
                     }
                 },
+                _ if !continuing
+                    && let Some(name) =
+                        binding_event(key, ctrl).and_then(|key| shell.bindings.get(&key)) =>
+                {
+                    view.clear()?;
+                    self.resume = Some((line, cursor));
+                    return Ok(Read::Function(name.clone()));
+                }
                 0x44 | 0x5a if ctrl && line.is_empty() => {
                     view.finish("", "")?;
                     return Ok(Read::Eof);
@@ -557,7 +608,11 @@ impl Editor {
             }
         }
         view.finish(&line, "")?;
-        if !line.trim().is_empty() && self.history.last() != Some(&line) {
+        if !continuing
+            && !starts_function(&line)
+            && !line.trim().is_empty()
+            && self.history.last() != Some(&line)
+        {
             self.history.push(line.clone());
         }
         Ok(Read::Line(line))
