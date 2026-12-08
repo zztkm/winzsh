@@ -5,11 +5,12 @@ use std::{
     os::windows::ffi::OsStrExt,
     path::{Component, Path, PathBuf, Prefix},
     process::Command,
+    sync::Arc,
 };
 
 use crate::{
     batch,
-    syntax::{Word, explicit_path},
+    syntax::{Program, Word, explicit_path},
 };
 
 #[link(name = "kernel32")]
@@ -60,7 +61,10 @@ pub struct Shell {
     pub saved_dirs: Vec<PathBuf>,
     pub env: BTreeMap<String, String>,
     pub aliases: BTreeMap<String, (String, Vec<Word>)>,
+    pub functions: BTreeMap<String, Arc<Program>>,
+    pub bindings: BTreeMap<u16, String>,
     pub source_depth: usize,
+    pub evaluation_depth: usize,
     pub exit: Option<i32>,
     pub status: i32,
 }
@@ -77,7 +81,10 @@ impl Shell {
                 })
                 .collect(),
             aliases: BTreeMap::new(),
+            functions: BTreeMap::new(),
+            bindings: BTreeMap::new(),
             source_depth: 0,
+            evaluation_depth: 0,
             exit: None,
             status: 0,
         })
@@ -96,7 +103,7 @@ impl Shell {
         }
     }
 
-    pub fn expand(&self, word: &Word) -> String {
+    pub fn expand(&self, word: &Word) -> Option<String> {
         word.expand(self.home(), |key| self.get(key).to_owned())
     }
 

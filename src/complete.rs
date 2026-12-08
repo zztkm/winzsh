@@ -67,7 +67,7 @@ fn target(line: &str, cursor: usize, shell: &Shell) -> Option<Target> {
     Some(Target {
         span,
         role,
-        prefix: shell.expand(&word),
+        prefix: shell.expand(&word)?,
         quote,
     })
 }
@@ -195,7 +195,7 @@ fn extend_quoted_spelling(
     if open_quote.is_some() {
         return None;
     }
-    let value = shell.expand(&word);
+    let value = shell.expand(&word)?;
     (value == name || value.to_uppercase() == name.to_uppercase()).then_some(spelling)
 }
 
@@ -321,6 +321,7 @@ impl Completion {
                 .iter()
                 .copied()
                 .chain(shell.aliases.keys().map(String::as_str))
+                .chain(shell.functions.keys().map(String::as_str))
             {
                 if starts_with(name, &folded) {
                     add(&mut candidates, name.into(), false);
@@ -469,6 +470,21 @@ mod tests {
         for name in BUILTINS {
             assert!(all.contains(&format!("{name} ")), "{name}");
         }
+    }
+
+    #[test]
+    fn completes_function_names_but_does_not_evaluate_substitutions() {
+        let dir = Temp::new();
+        let mut shell = Shell::new().unwrap();
+        shell.cwd.clone_from(&dir.0);
+        shell.env.remove("PATH");
+        shell
+            .functions
+            .insert("pick_repo".into(), Default::default());
+        assert_eq!(candidates("pick", &shell), ["pick_repo "]);
+        let line = r#"cd "$(touch unexpected; echo bin)""#;
+        assert!(Completion::new(line, line.len(), &shell).is_none());
+        assert!(!dir.0.join("unexpected").exists());
     }
 
     #[test]
@@ -678,7 +694,7 @@ mod tests {
                 let words = alias_words(&quoted).unwrap();
                 proptest::prop_assert_eq!(words.len(), 1);
                 proptest::prop_assert_eq!(
-                    words[0].expand(r"C:\Unexpected home", |_| panic!("literal must not expand")),
+                    words[0].expand(r"C:\Unexpected home", |_| panic!("literal must not expand")).unwrap(),
                     value.as_str()
                 );
             }
@@ -690,7 +706,9 @@ mod tests {
         let value = r#".\日本 語\a'$NAME&b\"#;
         let quoted = quote_word(value);
         assert_eq!(
-            alias_words(&quoted).unwrap()[0].expand("", |_| panic!()),
+            alias_words(&quoted).unwrap()[0]
+                .expand("", |_| panic!())
+                .unwrap(),
             value
         );
     }

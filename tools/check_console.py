@@ -112,6 +112,62 @@ def check_completion_list(root, exe, host):
         raise RuntimeError("the path list did not distinguish directories from command history")
 
 
+def check_bindings(root, exe, host):
+    root.mkdir()
+    target = root / "空白 日本語"
+    target.mkdir()
+    (root / ".winzshrc").write_text('''pick_repo() {
+    cd "$(echo '空白 日本語' | head -n 1)"
+    echo landed > landed
+}
+reject_repo() { echo invoked > rejected; cd "$(cd ..; pwd; exit 130)"; }
+bindkey 'Ctrl+]' pick_repo
+bindkey Ctrl+G reject_repo
+''', encoding="utf-8")
+    env = {**os.environ, "HOME": str(root), "USERPROFILE": str(root), "PATH": str(root),
+           "PROMPT": "bind> ", "PROMPT_COMMAND": ""}
+    transcript_file = root / "terminal.vt"
+    with transcript_file.open("wb") as vt:
+        with subprocess.Popen([host, "--headless", "--width", "80", "--height", "25", exe],
+                              cwd=root, env=env, stdin=subprocess.PIPE, stdout=vt) as session:
+            def send(keys):
+                session.stdin.write(keys.encode("ascii"))
+                session.stdin.flush()
+
+            def expect(file, expected):
+                deadline = monotonic() + 8
+                while monotonic() < deadline and session.poll() is None:
+                    if file.exists() and file.read_bytes() == expected:
+                        return
+                    sleep(0.01)
+                raise RuntimeError(f"binding did not produce {file}: {expected!r}")
+
+            try:
+                wait_for_output(session, transcript_file, b"bind>")
+                send("echo ac\x1b[D\x1d")  # VT encoding of Ctrl+].
+                expect(target / "landed", b"landed\n")
+                send("b\x1b[C > draft\r")
+                expect(target / "draft", b"abc\n")
+                # Native Ctrl+G record: VK_G, no Unicode unit, left Ctrl.
+                send("\x1b[71;0;0;1;8;1_pwd > still-here\r")
+                expect(target / "rejected", b"invoked\n")
+                expect(target / "still-here", (str(target) + "\n").encode())
+                # Partial definitions use the secondary prompt and Ctrl+C
+                # cancels the whole definition without executing its body.
+                send("later() {\recho wrong > stale\r")
+                wait_for_output(session, transcript_file, b"> echo wrong")
+                send("\x03echo ok > after-cancel\r")
+                expect(target / "after-cancel", b"ok\n")
+                if (target / "stale").exists():
+                    raise RuntimeError("an unfinished function body ran")
+                send("exit\r")
+                session.wait(timeout=8)
+            finally:
+                if session.poll() is None:
+                    session.kill()
+                    session.wait(timeout=8)
+
+
 def check_repaint_tail(root, exe, host):
     driver = Path(__file__).with_name("check_console_tail.py")
     for case in ("joined", "last-column"):
@@ -254,6 +310,7 @@ if __name__ == "__main__":
     with TemporaryDirectory(prefix="check-console-", dir=repo / "target") as d:
         check_prompt_history(Path(d), exe, args.console_host)
         check_completion_list(Path(d) / "completion-list", exe, args.console_host)
+        check_bindings(Path(d) / "bindings", exe, args.console_host)
         check_repaint_tail(Path(d), exe, args.console_host)
         check(Path(d), exe, repo / "tests/fixtures/probe.rs")
     print("private console checks passed")

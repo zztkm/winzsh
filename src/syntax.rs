@@ -1,17 +1,30 @@
 use std::{ops::Range, path::Path};
 
+pub mod input;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Part {
     Literal(String),
     Variable(String),
     Home(Option<char>),
+    Substitution(Program),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Word(Vec<Part>);
 
 impl Word {
-    pub fn expand(&self, home: &str, mut get: impl FnMut(&str) -> String) -> String {
+    // Completion must not execute commands while inspecting a word.
+    pub fn expand(&self, home: &str, get: impl FnMut(&str) -> String) -> Option<String> {
+        self.expand_with(home, get, |_| Err(())).ok()
+    }
+
+    pub fn expand_with<E>(
+        &self,
+        home: &str,
+        mut get: impl FnMut(&str) -> String,
+        mut substitute: impl FnMut(&Program) -> Result<String, E>,
+    ) -> Result<String, E> {
         let mut value = String::new();
         for part in &self.0 {
             match part {
@@ -23,9 +36,10 @@ impl Word {
                         value.push(ch);
                     }
                 }
+                Part::Substitution(program) => value.push_str(&substitute(program)?),
             }
         }
-        value
+        Ok(value)
     }
 }
 
@@ -59,13 +73,13 @@ enum Token {
     Operator(Operator),
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Command {
     pub words: Vec<Word>,
     pub redirects: Vec<(Redirect, Word)>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Condition {
     Always,
     Success,
@@ -92,28 +106,23 @@ fn name_char(ch: char) -> bool {
     name_start(ch) || ch.is_ascii_digit()
 }
 
-fn variable(
-    parts: &mut Vec<Part>,
-    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
-) -> SyntaxResult<()> {
-    if chars.next_if_eq(&'{').is_some() {
-        let mut name = String::new();
-        loop {
-            match chars.next() {
-                Some('}') if !name.is_empty() => break,
-                Some(ch) if name_char(ch) && (!name.is_empty() || name_start(ch)) => {
-                    name.push(ch);
-                }
-                _ => return Err("invalid ${NAME} expansion"),
-            }
-        }
-        parts.push(Part::Variable(name));
-    } else if chars.peek().is_some_and(|&ch| name_start(ch)) {
-        let mut name = String::new();
-        while let Some(ch) = chars.next_if(|&ch| name_char(ch)) {
-            name.push(ch);
-        }
-        parts.push(Part::Variable(name));
+pub(crate) fn identifier(name: &str) -> bool {
+    name.starts_with(name_start) && name.chars().all(name_char)
+}
+
+fn variable(parts: &mut Vec<Part>, chars: &mut std::str::Chars<'_>) -> SyntaxResult<()> {
+    let rest = chars.as_str();
+    if let Some(braced) = rest.strip_prefix('{') {
+        let (name, tail) = braced
+            .split_once('}')
+            .filter(|(name, _)| identifier(name))
+            .ok_or("invalid ${NAME} expansion")?;
+        parts.push(Part::Variable(name.into()));
+        *chars = tail.chars();
+    } else if rest.starts_with(name_start) {
+        let end = rest.find(|ch| !name_char(ch)).unwrap_or(rest.len());
+        parts.push(Part::Variable(rest[..end].into()));
+        *chars = rest[end..].chars();
     } else {
         literal(parts, '$');
     }
@@ -162,6 +171,50 @@ fn quote_delimiter(quote: &mut Option<char>, ch: char) -> bool {
     true
 }
 
+const SUBSTITUTION_LIMIT: usize = 32;
+
+// Parentheses are ordinary word characters except for $( and the closing )
+// of its command list. An inner word has its own quote context.
+fn word_end(input: &str, depth: usize) -> SyntaxResult<usize> {
+    let mut chars = input.chars();
+    let mut quote = None;
+    while let Some(ch) = chars.next() {
+        let rest = chars.as_str();
+        if quote.is_none() && (word_boundary(ch) || (depth > 0 && ch == ')')) {
+            return Ok(input.len() - rest.len() - ch.len_utf8());
+        }
+        if !quote_delimiter(&mut quote, ch)
+            && quote != Some('\'')
+            && ch == '$'
+            && let Some(body) = rest.strip_prefix('(')
+        {
+            chars = body[substitution_end(body, depth + 1)? + 1..].chars();
+        }
+    }
+    Ok(input.len())
+}
+
+fn substitution_end(body: &str, depth: usize) -> SyntaxResult<usize> {
+    if depth > SUBSTITUTION_LIMIT {
+        return Err("command substitution nesting limit exceeded");
+    }
+    let mut rest = body;
+    loop {
+        rest = rest.trim_start();
+        if rest.starts_with(')') {
+            return Ok(body.len() - rest.len());
+        }
+        if rest.is_empty() || rest.starts_with('#') {
+            return Err("unclosed command substitution");
+        }
+        let len = match leading_operator(rest) {
+            Some((_, len)) => len,
+            None => word_end(rest, depth)?,
+        };
+        rest = &rest[len..];
+    }
+}
+
 /// Scan byte ranges without requiring a complete command or a closing quote.
 pub(crate) fn lexemes(line: &str) -> impl Iterator<Item = (Lexeme, Range<usize>)> + '_ {
     let mut rest = line;
@@ -176,17 +229,7 @@ pub(crate) fn lexemes(line: &str) -> impl Iterator<Item = (Lexeme, Range<usize>)
         } else if let Some((op, len)) = leading_operator(rest) {
             (Lexeme::Operator(op), len)
         } else {
-            let mut quote = None;
-            let len = rest
-                .find(|ch| {
-                    if quote.is_none() && word_boundary(ch) {
-                        return true;
-                    }
-                    quote_delimiter(&mut quote, ch);
-                    false
-                })
-                .unwrap_or(rest.len());
-            (Lexeme::Word, len)
+            (Lexeme::Word, word_end(rest, 0).unwrap_or(rest.len()))
         };
         rest = &rest[len..];
         Some((kind, start..start + len))
@@ -194,7 +237,7 @@ pub(crate) fn lexemes(line: &str) -> impl Iterator<Item = (Lexeme, Range<usize>)
 }
 
 fn decode_word(raw: &str) -> SyntaxResult<(Word, Option<char>)> {
-    let mut chars = raw.chars().peekable();
+    let mut chars = raw.chars();
     let mut parts = Vec::new();
     if raw
         .strip_prefix('~')
@@ -209,7 +252,17 @@ fn decode_word(raw: &str) -> SyntaxResult<(Word, Option<char>)> {
             continue;
         }
         if ch == '$' && quote != Some('\'') {
-            variable(&mut parts, &mut chars)?;
+            if let Some(body) = chars.as_str().strip_prefix('(') {
+                let end = substitution_end(body, 1)?;
+                let program = parse(&body[..end])?;
+                if program.is_empty() {
+                    return Err("expected a command inside $(...)");
+                }
+                parts.push(Part::Substitution(program));
+                chars = body[end + 1..].chars();
+            } else {
+                variable(&mut parts, &mut chars)?;
+            }
         } else {
             literal(&mut parts, ch);
         }
@@ -353,7 +406,7 @@ mod tests {
         let args: Vec<_> = p[0].1[0]
             .words
             .iter()
-            .map(|w| w.expand("", |_| unreachable!()))
+            .map(|w| w.expand("", |_| unreachable!()).unwrap())
             .collect();
         assert_eq!(
             args,
@@ -381,6 +434,7 @@ mod tests {
                         String::new()
                     }
                 })
+                .unwrap()
             })
             .collect();
         assert_eq!(args, ["tool", "foo | bar", "foo | bar", "$NAME", ""]);
@@ -393,7 +447,7 @@ mod tests {
         let home = r"C:\My Home";
         let args: Vec<_> = words
             .iter()
-            .map(|w| w.expand(home, |_| "~".into()))
+            .map(|w| w.expand(home, |_| "~".into()).unwrap())
             .collect();
         assert_eq!(
             args,
@@ -410,8 +464,11 @@ mod tests {
                 "~"
             ]
         );
-        assert_eq!(words[1].expand("", |_| unreachable!()), r"~\dir");
-        assert_eq!(words[1].expand(r"C:\", |_| unreachable!()), r"C:\dir");
+        assert_eq!(words[1].expand("", |_| unreachable!()).unwrap(), r"~\dir");
+        assert_eq!(
+            words[1].expand(r"C:\", |_| unreachable!()).unwrap(),
+            r"C:\dir"
+        );
     }
 
     #[test]
@@ -420,7 +477,10 @@ mod tests {
             assert!(parse(&format!("echo {bad}")).is_err(), "{bad}");
         }
         let words = alias_words(r#"$_A0 ${A0} $ $1 '${0}'"#).unwrap();
-        let args: Vec<_> = words.iter().map(|w| w.expand("", str::to_owned)).collect();
+        let args: Vec<_> = words
+            .iter()
+            .map(|w| w.expand("", str::to_owned).unwrap())
+            .collect();
         assert_eq!(args, ["_A0", "A0", "$", "$1", "${0}"]);
     }
 
@@ -467,7 +527,7 @@ mod tests {
                     let expand = |word: &Word| word.expand("", |name| {
                         assert_eq!(name, "A0");
                         value.clone()
-                    });
+                    }).unwrap();
                     proptest::prop_assert_eq!(
                         command.words.iter().map(expand).collect::<Vec<_>>(),
                         [String::from("tool"), format!("before{value}after"), String::new()],
@@ -483,6 +543,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn rejects_empty_unclosed_and_excessively_nested_substitutions() {
+        for bad in [
+            "echo $()",
+            "echo $(echo",
+            "echo $(echo # )",
+            "echo $(echo |)",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        let nested = SUBSTITUTION_LIMIT + 1;
+        let input = format!("{}echo end{}", "echo $(".repeat(nested), ")".repeat(nested));
+        assert_eq!(
+            parse(&input),
+            Err("command substitution nesting limit exceeded")
+        );
     }
 
     #[test]

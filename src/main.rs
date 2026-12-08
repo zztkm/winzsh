@@ -21,6 +21,7 @@ use std::{
 
 use exec::Streams;
 use state::Shell;
+use syntax::input::Reader;
 
 const VERSION_LINE: &str = concat!("winzsh ", env!("CARGO_PKG_VERSION"));
 
@@ -113,22 +114,36 @@ fn run_reader(
     source: impl std::fmt::Display,
 ) -> io::Result<()> {
     let mut status = 0;
+    let mut input = Reader::default();
+    let mut number = 0;
     for (index, line) in reader.lines().enumerate() {
-        let number = index + 1;
+        number = index + 1;
         let line = line.map_err(|e| io::Error::new(e.kind(), format!("{source}:{number}: {e}")))?;
         let line = if index == 0 {
             line.trim_start_matches('\u{feff}')
         } else {
             &line
         };
-        if let Some(code) = shell.run_line(line, streams, Some(format_args!("{source}:{number}"))) {
+        if let Some(code) = shell.run_item(
+            input.push(line),
+            streams,
+            Some(format_args!("{source}:{number}")),
+        ) {
             status = code;
         }
         if shell.exit.is_some() {
             break;
         }
     }
-    shell.status = status;
+    if input.pending() {
+        shell.run_item(
+            Err("unclosed function definition"),
+            streams,
+            Some(format_args!("{source}:{number}")),
+        );
+    } else {
+        shell.status = status;
+    }
     Ok(())
 }
 
@@ -158,13 +173,23 @@ fn interactive(shell: &mut Shell, rc: bool) -> io::Result<()> {
     if rc {
         load_rc(shell, &streams);
     }
+    let mut input = Reader::default();
     while shell.exit.is_none() {
-        match editor.read(shell)? {
+        match editor.read(shell, input.pending())? {
             console::Read::Line(line) => {
-                shell.run_line(&line, &streams, None);
+                shell.run_item(input.push(&line), &streams, None);
             }
-            console::Read::Interrupted => shell.status = 130,
-            console::Read::Eof => break,
+            console::Read::Function(name) => shell.status = shell.call_function(&name, &streams),
+            console::Read::Interrupted => {
+                input.cancel();
+                shell.status = 130;
+            }
+            console::Read::Eof => {
+                if input.pending() {
+                    shell.run_item(Err("unclosed function definition"), &streams, None);
+                }
+                break;
+            }
         }
     }
     Ok(())
